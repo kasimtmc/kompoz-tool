@@ -1,0 +1,28 @@
+[package]
+name = "{{name}}"
+description = "{{title}}, a KompozR app"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# KompozR: `kompoz` alone is the core (the runtime, the UI, foundation, graphics, text, animation, lifecycle, the
+# platform); each library is a feature — this app's Material 3 is `material3`; add `icons`, `navigation`, `media`, …
+# as it needs them, or `full` for every one (KompozR's guide, "Features").
+kompoz = {{kompoz}}
+
+# The program's Windows resources (its icon, its manifest: per-monitor DPI, UTF-8; its version): kompoz-platform's
+# build helper alone (no platforms).
+[build-dependencies]
+kompoz-platform = {{kompoz_platform}}
+
+# What the packages say of the app (`kompoz package <platform>`): its
+# name, its id (reverse DNS, yours: the desktop entry's, AppStream's, Flatpak's, macOS's bundle's, Android's), its
+# icons, its menu categories (freedesktop's), the files it reads beside its program, its own license files.
+[package.metadata.kompoz]
+name = "{{title}}"
+id = "{{id}}"
+summary = "{{title}}, made with KompozR"
+icons = ["icons/icon-16.png", "icons/icon-32.png", "icons/icon-48.png", "icons/icon-256.png"]
+categories = ["Utility"]
+{{workspace}}

@@ -1,0 +1,125 @@
+# kompoz
+
+[Türkçe](README.tr.md)
+
+`kompoz` is the command-line tool of [KompozR](https://github.com/kasimtmc/KompozR), the Rust app framework. It
+makes new apps, adds and removes KompozR libraries, runs apps as their sources change, checks and previews them,
+packages them for every platform, reports the toolchain and the licenses an app ships, and installs the prebuilt
+non-Rust parts some libraries need.
+
+```sh
+cargo install --path crates/kompoz-tool     # from this repository (crates.io: `cargo install kompoz-tool`, later)
+kompoz new my-app --android
+cd my-app
+kompoz add media camera
+kompoz dev                                  # desktop; `kompoz dev web`, `kompoz dev android`
+kompoz package linux                        # or windows, macos, android, web
+kompoz doctor
+```
+
+## Layout
+
+| Crate | What it is |
+| --- | --- |
+| `crates/kompoz-tool-core` | All of the tool as a Rust API: each command is a module (`new`, `add`, `doctor`, `licenses`, `repository`, `package`, `dev`, `check`, `preview`, `web`, …). KompozR's editor plugins and developer tools use it, or the `kompoz` program with `--json`. |
+| `crates/kompoz-tool` | The `kompoz` program: a thin command line over the core. |
+
+The tool links none of KompozR's crates. Everything it needs to know about KompozR comes from the app's resolved
+dependency graph (`cargo metadata` and `cargo tree`):
+
+- the umbrella crate's `libraries.txt`, which says which library and feature each crate belongs to;
+- each crate's `[package.metadata.kompoz]`;
+- the `android/` Gradle modules next to the crates, with their permissions;
+- KompozR's LICENSE and NOTICE.
+
+So one tool works with any KompozR version an app uses, whether it comes from a path, Git or crates.io.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `kompoz new <name> [--kotlin \| --rust] [--android] [--web] [--framework <source>]` | Makes a new app. `--framework` says where KompozR comes from: `path:<checkout>`, `git[:<url>#tag=…\|branch=…\|rev=…]` or `crates-io[:<version>]`. Until KompozR is on crates.io, the default is Git at the tag of the release this tool knows (`framework::PUBLISHED`). |
+| `kompoz add <library \| feature \| crate[@version]>…` | Adds a library: <ul><li>For an umbrella app, its feature goes in `kompoz`'s `features`; otherwise its crates are added, with the same source as the app's other KompozR crates. Any other crate goes through `cargo add`. Comments and layout in Cargo.toml are kept.</li><li>The resolved graph is then checked for compatibility. A library that doesn't work with the app's core is taken back out, and the tool says what to do (`--force` keeps it).</li><li>It reports the Android modules and permissions that come with the library.</li><li>It fetches the prebuilt parts the library needs on the host and on each `--target` (it says what first and asks unless `--yes`; `--no-fetch` skips this).</li></ul>`--dry-run` and `--json` are available. |
+| `kompoz remove <library \| feature \| crate>…` | The reverse of `add`. Features that enable the library are removed too. It also lists the modules and permissions that go away, the app's own permissions only that library needed, and the prebuilt packages nothing needs any longer. |
+| `kompoz dev [desktop \| web \| android]` | Runs the app and restarts or reloads it as its sources change. |
+| `kompoz check` | Runs `cargo check`, with errors reported on the Kotlin-syntax lines (through `kompoz-lsp`). |
+| `kompoz preview …` | Lists and renders the app's previews. |
+| `kompoz web build \| serve` | Builds or serves the app for the web. |
+| `kompoz package linux \| windows \| macos \| android \| web [--check]` | Builds what is shipped: AppImage, Flatpak, .deb, .rpm, AUR, MSIX/zip, .app/.dmg, APK/AAB, or a web folder. An app without its own `android/` gets a Gradle project generated in its target directory. |
+| `kompoz windows-dist [<package>]` | Lays the app out as a folder for Windows. |
+| `kompoz licenses [--json] [--out <dir>] [--target <triple>]` | Lists the licenses of what the app ships, taken from its resolved graph for the target: <ul><li>each crate's license and license files</li><li>PATENTS files</li><li>KompozR's LICENSE and NOTICE</li><li>the system libraries packaged with it</li><li>the installed prebuilt packages</li></ul> |
+| `kompoz doctor [--json] [--sysinfo [--run]] [--install <part>…] [--update] [--yes]` | Reports the toolchain: <ul><li>Rust and its targets</li><li>Android SDK, NDK and cargo-ndk</li><li>the web's nightly and browsers</li><li>Windows' cross linker and software Vulkan</li><li>Linux packaging tools and libraries</li><li>macOS tools</li><li>kompoz-lsp</li><li>the prebuilt packages</li></ul>Inside an app's folder it also checks whether the app's KompozR packages work together. `--install` and `--update` show the commands they will run and run them only after a yes (`--yes`). `--sysinfo` prints the block an issue report needs. |
+| `kompoz packages list \| install \| remove \| update \| archive` | Manages the prebuilt package repository and the local store. |
+
+Each command's own help: `kompoz <command> --help`.
+
+## Compatibility metadata
+
+`kompoz doctor` and `kompoz add` read each KompozR package's metadata:
+
+```toml
+[package.metadata.kompoz]
+part = "media"           # the KompozR library this crate belongs to
+core = ">=0.3, <0.5"     # the KompozR cores it works with
+
+[package.metadata.kompoz.requires]
+kompoz-video = "0.3"     # sibling packages it needs, and their versions
+```
+
+The umbrella crate also carries the tested set, `[package.metadata.kompoz.tested]`. A package that declares none
+of this is reported as "undeclared", never as compatible.
+
+## Prebuilt packages
+
+Some libraries need non-Rust parts a platform doesn't provide:
+
+- GStreamer, in pieces, for `media` on Linux
+- WPE WebKit for `webview`, on three architectures
+- libmpv
+- Mesa's lavapipe and the Vulkan loader for Windows
+
+These parts are built once and published as files of this repository's GitHub releases (`packages-1`).
+
+**Repository.** A repository is an `index.json` file (format 1) plus one `.tar.gz` archive per package and target.
+
+- The index lists, for each package: name, version, revision, license, the KompozR libraries it is for, its dependencies, and its archives (target, file, size, SHA-256).
+- Each archive holds `kompoz-package.json`, `lib/`, `bin/` and `share/licenses/<name>/`.
+- The SHA-256 is checked before anything is unpacked.
+- Paths that would leave the package's folder are refused.
+
+**Store.** Packages are installed into a per-user store:
+
+- Location: `$KOMPOZ_PACKAGES_HOME`, otherwise `<data dir>/kompoz/packages`.
+- Layout: `<target>/<name>/`.
+- A new version is unpacked next to the old one and then swapped in.
+
+`kompoz package` and `kompoz dev` find the installed packages there.
+
+**Other sources.** `--repository <dir>` (or `KOMPOZ_PACKAGES`) installs from a folder instead, which is useful offline
+and for testing. `kompoz packages archive` builds an archive and its index entry from a folder.
+
+Downloads use `curl` and are cached by their SHA-256. Nothing is downloaded unless you ask.
+
+## Development
+
+```sh
+cargo test                                   # unit tests; the commands' test on a temporary app
+KOMPOZR_SOURCE=/path/to/KompozR cargo test   # the tests that need a KompozR checkout use this one
+KOMPOZ_NEW_APP_TEST=1 KOMPOZR_SOURCE=… cargo test -p kompoz-tool --test new_app   # builds and runs new apps
+```
+
+Without `KOMPOZR_SOURCE`, the tests use a KompozR checkout next to this repository (`../KompozR`), or skip what
+needs one.
+
+KompozR's own `cargo xtask new | package | dev | check | preview | web | windows-dist` runs this tool. It finds the
+tool in this order:
+
+1. `KOMPOZ_TOOL`
+2. `kompoz` on PATH
+3. this repository, next to KompozR's checkout or named by `KOMPOZ_TOOL_SOURCE`
+
+KompozR's CI installs it at the revision in its `xtask/kompoz-tool.toml`.
+
+## License
+
+Apache-2.0 ([LICENSE](LICENSE)).

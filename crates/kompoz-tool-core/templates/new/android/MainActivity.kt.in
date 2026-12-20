@@ -1,0 +1,6 @@
+package {{kotlin_package}}
+
+import dev.kompozr.KompozActivity
+
+/** {{title}}'s activity: all of it drawn by KompozR in native code (the app's library, lib{{crate}}.so). */
+class MainActivity : KompozActivity()

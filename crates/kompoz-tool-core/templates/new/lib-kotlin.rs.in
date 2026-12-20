@@ -1,0 +1,11 @@
+//! {{title}}: its UI in Kotlin's syntax (src/app.kt, read by `kompoz_file!`), shown by the desktop's and the web's
+//! program (main.rs) and by Android's activity (`android_app!`: the library Android loads).
+
+use kompoz::prelude::*;
+
+/// The app's name: its window's title.
+pub const TITLE: &str = "{{title}}";
+
+kompoz_file!("src/app.kt");
+
+kompoz::android_app!(kompoz::platform::App::new(TITLE), App);

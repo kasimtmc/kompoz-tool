@@ -1,0 +1,4 @@
+The Vulkan loader (vulkan-1.dll), Khronos' (https://github.com/KhronosGroup/Vulkan-Loader), as LunarG's Vulkan SDK
+redistributes it for Windows: Copyright (c) 2014-2026 The Khronos Group Inc., Copyright (c) 2014-2026 Valve
+Corporation, Copyright (c) 2014-2026 LunarG, Inc., licensed under the Apache License, Version 2.0 (Apache-2.0.txt).
+Used only where the computer has no Vulkan loader of its own (the program loads System32's first).

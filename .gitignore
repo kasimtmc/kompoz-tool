@@ -1,0 +1,34 @@
+/target/
+
+# Local, never shared: tool state, editors, caches, signing keys, secrets
+.claude/
+CLAUDE.md
+# AI agents' instructions, memories and hand-off notes: local only, never published
+CLAUDE.local.md
+**/CLAUDE.md
+**/CLAUDE.local.md
+AGENTS.md
+**/AGENTS.md
+GEMINI.md
+**/GEMINI.md
+HANDOFF*.md
+RESUME*.md
+*-progress.md
+.cursor/
+.cursorrules
+.windsurf/
+.windsurfrules
+.aider*
+.codex/
+.gemini/
+.github/copilot-instructions.md
+.github/instructions/
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
+*.jks
+*.keystore
+.env
+.env.*

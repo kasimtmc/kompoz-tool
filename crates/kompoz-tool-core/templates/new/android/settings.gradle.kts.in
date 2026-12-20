@@ -1,0 +1,23 @@
+// {{title}} on Android: the app (`:app`) and KompozR's Android side — `:kompoz` (the Kotlin half of kompoz-platform)
+// and the modules of the KompozR libraries the app added (its Cargo.toml's features: `:kompoz-media` with `media`,
+// `:kompoz-camera` with `camera`, …, found below) —, the Rust library built by cargo-ndk from the app's build
+// (`./gradlew assembleDebug`, or `kompoz package android` in the app's folder).
+
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.name = "{{name}}"
+

@@ -1,0 +1,34 @@
+# Changelog
+
+## 0.1.0 (unreleased)
+
+The first version of `kompoz`. The app-facing commands of KompozR's `cargo xtask` move here; KompozR's xtask now
+runs this tool.
+
+- `kompoz new`, `dev`, `check`, `preview`, `web build|serve`, `package`, `windows-dist`: moved from KompozR's
+  xtask. They work on any app (`-p`, `--manifest-path`, or the current folder's crate), whether KompozR comes from
+  a path, Git or crates.io. Everything they need of KompozR is read from the app's resolved graph:
+  - the libraries' table
+  - `[package.metadata.kompoz]`
+  - the Android modules
+  - the core's JavaScript
+  - LICENSE and NOTICE
+
+  An app without its own Android project gets one generated in its target directory.
+- `kompoz new --framework path:<dir> | git[:<url>#…] | crates-io[:<version>]`: where KompozR comes from. The
+  default is Git at the tag of KompozR 0.3.0 until KompozR is on crates.io (`framework::PUBLISHED`).
+- `kompoz add` / `kompoz remove`: KompozR libraries (the umbrella's features, or a library's crates), sub-features
+  and third-party crates. Each call:
+  - edits Cargo.toml, keeping its layout
+  - checks compatibility and rolls back on a problem (`--force` keeps the change)
+  - reports the Android modules and permissions
+  - fetches the prebuilt parts, after a yes
+- `kompoz doctor`: reports the toolchain, the app's compatibility, `--sysinfo` (and `--run` for the app's own
+  report), and `--install <part>` / `--update` (each runs only after a yes).
+- `kompoz licenses`: the licenses of what an app ships, including PATENTS, KompozR's notices, the system libraries
+  and the prebuilt packages. Output as text, JSON or a folder.
+- `kompoz packages`: the prebuilt package repository:
+  - index format 1, gzipped-tar archives with SHA-256 checks
+  - a per-user store
+  - install from a URL or a folder; list, remove, update, archive
+- `kompoz-tool-core`: all of the above as a Rust API, for editor plugins and developer tools.

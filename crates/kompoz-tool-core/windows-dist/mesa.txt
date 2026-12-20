@@ -1,0 +1,28 @@
+Mesa's lavapipe (vulkan_lvp.dll, lvp_icd.*.json): Vulkan drawn on the CPU, as mesa-dist-win builds it for Windows
+(https://github.com/pal1000/mesa-dist-win, its build scripts under the MIT license). Mesa (https://mesa3d.org) is
+licensed under the MIT license (most of its code; individual files carry their own SPDX identifiers, all permissive:
+see Mesa's docs/license.rst and licenses/ directory):
+
+Copyright (C) 1999-2007 Brian Paul   All Rights Reserved.
+Copyright (C) The Mesa 3-D graphics library authors and contributors.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+documentation files (the "Software"), to deal in the Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all copies or substantial portions of
+the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE
+WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+Linked into vulkan_lvp.dll as mesa-dist-win builds it:
+- LLVM (https://llvm.org), its code generator: Copyright (c) LLVM Project contributors, licensed under the Apache
+  License, Version 2.0 with LLVM Exceptions (Apache-2.0-WITH-LLVM-exception.txt);
+- zlib (https://zlib.net): Copyright (C) 1995-2024 Jean-loup Gailly and Mark Adler, under the zlib license
+  (zlib.txt);
+- Zstandard (https://facebook.github.io/zstd), where the build has it: Copyright (c) Meta Platforms, Inc. and
+  affiliates, under the BSD license (zstd-BSD-3-Clause.txt).

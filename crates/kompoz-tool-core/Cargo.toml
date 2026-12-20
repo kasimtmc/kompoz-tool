@@ -1,0 +1,28 @@
+[package]
+name = "kompoz-tool-core"
+description = "The kompoz tool's core: KompozR apps made, built, run, packaged, their libraries added and removed, their toolchain and licenses reported — the Rust API the `kompoz` command, the editors' plugins and KompozR's developer tools share"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# (editing an app's Cargo.toml keeping its comments and layout: `kompoz add`/`remove`)
+toml_edit.workspace = true
+# (inflating zips and the prebuilt packages' archives; gzipping the web's modules; the PNG pictures)
+miniz_oxide = "0.9"
+# (version requirements as cargo reads them: `kompoz add` choosing compatible versions, `kompoz doctor`)
+semver.workspace = true
+
+# (`kompoz dev`'s file watching through the system's own events: inotify, ReadDirectoryChangesW; macOS's FSEvents
+# through its frameworks directly)
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies.windows]
+version = "0.62.2"
+features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_IO"]

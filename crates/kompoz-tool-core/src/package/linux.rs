@@ -1,0 +1,845 @@
+//! `kompoz package linux`: the app for Linux, from one layout of it (a prefix, as /usr's):
+//!
+//! ```text
+//! bin/<program>                              → ../lib/<package>/<program>
+//! lib/<package>/<program>                    and the files it reads beside itself (include)
+//! share/applications/<id>.desktop            its desktop entry (desktop.rs)
+//! share/man/man1/<program>.1.gz              its manual page
+//! share/metainfo/<id>.metainfo.xml           its AppStream metadata
+//! share/icons/hicolor/<n>x<n>/apps/<id>.png  its icons
+//! share/polkit-1/actions/<id>.policy         its authentication prompt's polkit action, if it has one
+//! share/licenses/<package>/                  KompozR's, the app's own, the crates' (THIRD-PARTY.txt, crates/)
+//! ```
+//!
+//! - `<package>-<version>-linux-<arch>.tar.gz`: that layout in a folder of that name with a README.txt (copied into
+//!   ~/.local or /usr/local it is installed: the program on PATH, the menu entry, the icon).
+//! - `<package>-<version>-linux-<arch>.AppImage`: an AppDir of it (usr/ the layout; AppRun, the entry and the icon at
+//!   its top) made into one file by appimagetool, with the AppImage type 2 runtime. Both are downloaded once into
+//!   ~/.cache/kompoz/appimage, pinned (appimagetool 1.9.1, the runtime of 2025-11-08: their releases' SHA-256
+//!   checked), so a build is the same on every machine. appimagetool runs extracted
+//!   (`APPIMAGE_EXTRACT_AND_RUN`): no FUSE needed to build (CI's containers have none).
+//! - `<package>-<version>-linux-<arch>.flatpak`: a Flatpak manifest (JSON: flatpak-builder reads it as YAML's
+//!   equal) installing the layout into /app on org.freedesktop.Platform 26.08, built by flatpak-builder into a
+//!   repository and exported as a single-file bundle (`flatpak build-bundle`; `flatpak install --user <file>`).
+//!   The program is the one built here, not built again in the SDK: the bundle is what the other packages ship,
+//!   and the runtime's glibc (2.44) is newer than any the program is built against (CI's, this machine's 2.43),
+//!   which is what a prebuilt program needs. Its sandbox: Wayland (X11 where there's none), the GPU (Vulkan through
+//!   the runtime's Mesa), the network (images by URL), notifications and the tray's watcher.
+//!   flatpak-builder: the system's (`flatpak-builder`) or Flathub's (`flatpak run org.flatpak.Builder`); the
+//!   runtime and SDK installed from Flathub for the user (`--install-deps-from=flathub`) as it builds.
+//! - the distributions' own packages of the layout under /usr: a .deb, an .rpm and an AUR package (system.rs),
+//!   made where their tools are (dpkg-deb, rpmbuild; makepkg builds the AUR's, whose files are always written),
+//!   said where they aren't, required with `--deb`, `--rpm`, `--aur`.
+//!
+//! A program of an optimized build (any profile but dev's and test's) is stripped of its symbol table where binutils'
+//! `strip` is (said where it isn't), as the distributions ship programs; a debug build's is kept as built.
+//! `--check` runs each package's program and, where they are installed, the distributions' linters on their packages:
+//! lintian (Debian's profile) on the .deb, rpmlint on the .rpm (with its filters, system.rs), namcap on the AUR's;
+//! their errors fail the check.
+//!
+//! An app that plays with libmpv (kompoz-mpv) ships it in the AppImage and the Flatpak, with the libraries it needs
+//! that a desktop doesn't have (`lib/<package>/mpv/`, libraries.rs: kompoz-mpv loads it from beside the program);
+//! the other packages ask the system for it (the .tar.gz's README says to install it).
+
+use super::app::{App, Opens};
+use super::desktop::{desktop_entry, metainfo, xml_escaped};
+use super::libraries::{self, LIBMPV, MPV_FOLDER};
+use super::system::{self, Needs};
+use super::{Flatpak, Made, Options, archive, copy, copy_tree, licenses, on_path, run_checked, symlink, write_file};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+/// appimagetool's release and its files' SHA-256 (GitHub's digests of the release's assets).
+const APPIMAGETOOL: &str = "1.9.1";
+const APPIMAGETOOL_SHA256: [(&str, &str); 2] = [
+    ("x86_64", "ed4ce84f0d9caff66f50bcca6ff6f35aae54ce8135408b3fa33abfc3cb384eb0"),
+    ("aarch64", "f0837e7448a0c1e4e650a93bb3e85802546e60654ef287576f46c71c126a9158"),
+];
+/// The AppImage type 2 runtime (AppImage/type2-runtime's release) put before the image.
+const RUNTIME: &str = "20251108";
+const RUNTIME_SHA256: [(&str, &str); 2] = [
+    ("x86_64", "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"),
+    ("aarch64", "00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444"),
+];
+/// The Flatpak runtime: freedesktop's newest (supported two years), its glibc 2.44.
+pub(crate) const FLATPAK_RUNTIME_VERSION: &str = "26.08";
+
+/// The layout (above) at `dir` from the built `program`.
+pub(crate) fn lay_out(root: &Path, app: &App, program: &Path, target: &str, dir: &Path) -> Result<(), String> {
+    let lib = dir.join("lib").join(&app.package);
+    copy(program, &lib.join(&app.bin))?;
+    for include in &app.includes {
+        let source = app.dir.join(include);
+        let name = source.file_name().ok_or_else(|| format!("include {include}: no file name"))?;
+        copy_tree(&source, &lib.join(name))?;
+    }
+    symlink(&format!("../lib/{}/{}", app.package, app.bin), &dir.join("bin").join(&app.bin))?;
+    let share = dir.join("share");
+    write_file(
+        &share.join("applications").join(format!("{}.desktop", app.id)),
+        desktop_entry(app, &app.bin).as_bytes(),
+        0o644,
+    )?;
+    write_file(&share.join("metainfo").join(format!("{}.metainfo.xml", app.id)), metainfo(app).as_bytes(), 0o644)?;
+    // (gzipped as the distributions' are: no name, no time)
+    let man = super::archive::gzip_at(man_page(app).as_bytes(), 0);
+    write_file(&share.join("man/man1").join(format!("{}.1.gz", app.bin)), &man, 0o644)?;
+    if let Some(message) = &app.authentication {
+        let file = share.join("polkit-1/actions").join(format!("{}.policy", polkit_id(&app.id)));
+        write_file(&file, polkit_policy(app, message).as_bytes(), 0o644)?;
+    }
+    for icon in &app.icons {
+        let size = format!("{0}x{0}", icon.size);
+        copy(&icon.path, &share.join("icons/hicolor").join(size).join("apps").join(format!("{}.png", app.id)))?;
+    }
+    licenses(root, app, target, &share.join("licenses").join(&app.package))
+}
+
+/// Text for a manual page's roff: its backslashes escaped, a line starting with a control character (`.`, `'`)
+/// made text.
+fn roff(text: &str) -> String {
+    let text = text.replace('\\', "\\e");
+    if text.starts_with(['.', '\'']) { format!("\\&{text}") } else { text }
+}
+
+/// The program's manual page (man(7)'s macros): its name and summary, how it is run, its description.
+pub(crate) fn man_page(app: &App) -> String {
+    let arguments = match app.opens {
+        Opens::Nothing => "",
+        Opens::Files => "[\\fIFILE\\fR]...\n",
+        Opens::Uris => "[\\fIURI\\fR]...\n",
+    };
+    let description = if app.description.is_empty() { &app.summary } else { &app.description };
+    let body: Vec<String> = system::wrapped(description, 79)
+        .iter()
+        .map(|l| if l.is_empty() { ".PP".to_string() } else { roff(l) })
+        .collect();
+    let opens = match app.opens {
+        Opens::Nothing => String::new(),
+        _ => format!(
+            ".PP\nIt opens what it is given ({}): the desktop's \\(lqOpen with\\(rq gives it several at once.\n",
+            roff(&app.mime_types.join(", "))
+        ),
+    };
+    let quoted = |s: &str| roff(s).replace('"', "\\(dq");
+    format!(
+        ".TH \"{title}\" \"1\" \"{date}\" \"{name} {version}\" \"User Commands\"\n\
+         .SH NAME\n{bin} \\- {summary}\n\
+         .SH SYNOPSIS\n.B {bin}\n{arguments}\
+         .SH DESCRIPTION\n{body}\n{opens}\
+         .PP\nIt runs in a window of its own; the desktop's menus have it as {name} ({id}.desktop).\n\
+         .SH SEE ALSO\n{see}",
+        title = quoted(&app.bin.to_uppercase()),
+        date = super::desktop::release_date(),
+        name = quoted(&app.name),
+        version = quoted(&app.version),
+        bin = roff(&app.bin),
+        summary = roff(&app.summary),
+        body = body.join("\n"),
+        id = app.id,
+        see = if app.homepage.is_empty() { String::new() } else { format!("{}\n", roff(&app.homepage)) },
+    )
+}
+
+/// The program in the layout stripped of its symbol table (binutils' `strip`; the target's own, `<arch>-linux-gnu-strip`,
+/// for another architecture's), where it is: said where it isn't.
+fn strip(program: &Path, arch: &str) -> Result<(), String> {
+    let tool = if arch == std::env::consts::ARCH { "strip".to_string() } else { format!("{arch}-linux-gnu-strip") };
+    match on_path(&tool) {
+        Some(tool) => run_checked(Command::new(tool).arg("--strip-all").arg(program)),
+        None => {
+            println!("package: no {tool} here: the program is shipped with its symbol table");
+            Ok(())
+        }
+    }
+}
+
+/// The app's id as polkit's ids are written (kompoz-authentication's linux::action_id).
+fn polkit_id(id: &str) -> String {
+    id.to_ascii_lowercase().replace('_', "-")
+}
+
+/// The polkit action LocalAuthenticator asks for on Linux: the user's own authentication, each time.
+fn polkit_policy(app: &App, message: &str) -> String {
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+         <!DOCTYPE policyconfig PUBLIC \"-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN\"\n  \
+         \"http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd\">\n\
+         <policyconfig>\n  <vendor>{vendor}</vendor>\n  <action id=\"{id}.authenticate\">\n    \
+         <description>{name}</description>\n    <message>{message}</message>\n    <defaults>\n      \
+         <allow_any>no</allow_any>\n      <allow_inactive>no</allow_inactive>\n      \
+         <allow_active>auth_self</allow_active>\n    </defaults>\n  </action>\n</policyconfig>\n",
+        vendor = xml_escaped(&app.developer),
+        id = polkit_id(&app.id),
+        name = xml_escaped(&app.name),
+        message = xml_escaped(message),
+    )
+}
+
+fn readme(app: &App, top: &str, mpv: bool) -> String {
+    let polkit = match &app.authentication {
+        Some(_) => format!(
+            "Its authentication prompt needs its polkit action where polkit looks for it:\n\
+             \x20   sudo cp share/polkit-1/actions/{}.policy /usr/share/polkit-1/actions/\n\n",
+            polkit_id(&app.id)
+        ),
+        None => String::new(),
+    };
+    let mpv = if mpv {
+        "It plays media with mpv: it needs libmpv (libmpv.so.2: Debian's and Ubuntu's libmpv2, Fedora's mpv-libs,\n\
+         Arch's mpv).\n\n"
+    } else {
+        ""
+    };
+    format!(
+        "{name} {version} for Linux ({id})\n\n\
+         Run it from here: ./bin/{bin}\n\n\
+         Install it for yourself (the program on PATH, its menu entry and icon):\n\
+         \x20   cp -r bin lib share ~/.local/\n\
+         or for everyone:\n\
+         \x20   sudo cp -r bin lib share /usr/local/\n\
+         Remove it by deleting what was copied: bin/{bin}, lib/{package}/, share/applications/{id}.desktop,\n\
+         share/metainfo/{id}.metainfo.xml, share/icons/hicolor/*/apps/{id}.png, share/man/man1/{bin}.1.gz,\n\
+         share/licenses/{package}/.\n\n{polkit}\
+         It draws with Vulkan: the computer's driver (Mesa's on most; its lavapipe draws on the CPU where there is\n\
+         no GPU). It needs glibc, the Vulkan loader (libvulkan.so.1), and for its windows Wayland's or X11's client\n\
+         libraries and libxkbcommon, which desktops have.\n\n{mpv}\
+         The licenses of what is in it: share/licenses/{package}/ ({top}).\n",
+        name = app.name,
+        version = app.version,
+        id = app.id,
+        bin = app.bin,
+        package = app.package,
+    )
+}
+
+/// The host's (or `--target`'s) triple and architecture.
+fn target_of(o: &Options) -> Result<(String, String), String> {
+    let target = match &o.target {
+        Some(t) => t.clone(),
+        None => super::macos::host_target()?,
+    };
+    if !target.contains("-linux-") {
+        return Err(format!("{target}: not a Linux target"));
+    }
+    let arch = target.split('-').next().unwrap_or_default().to_string();
+    Ok((target, arch))
+}
+
+pub(crate) fn run(root: &Path, app: &App, o: &Options, out: &Path) -> Result<Vec<PathBuf>, String> {
+    if app.icons.is_empty() {
+        return Err(format!("{}: no icon (icons/*.png, or [package.metadata.kompoz] icons)", app.package));
+    }
+    let (target, arch) = target_of(o)?;
+    // (the host's own build: --target only where asked, so the program is the one `cargo build` makes)
+    let program = super::build_program(app, o, o.target.as_deref())?;
+    let manifest = Some(app.manifest.as_path());
+    let linked = crate::linked::linked(root, manifest, &app.package, &target)?;
+    let needs = needs(app, &linked, &program)?;
+    println!("package: the app's KompozR libraries: {}", linked.libraries().into_iter().collect::<Vec<_>>().join(", "));
+    // (libmpv shipped in the AppImage and the Flatpak: found here first, so a package isn't made without it)
+    let libmpv = if needs.mpv && (o.appimage || o.flatpak != Flatpak::No) {
+        Some(libraries::find_library(LIBMPV).ok_or_else(|| {
+            format!(
+                "{}'s program plays with libmpv (kompoz-mpv), which the AppImage and the Flatpak ship: {LIBMPV} isn't \
+                 installed here (Debian's and Ubuntu's libmpv2, Fedora's mpv-libs, Arch's mpv); or set \
+                 [package.metadata.kompoz] mpv = false, or --no-appimage --no-flatpak",
+                app.package
+            )
+        })?)
+    } else {
+        None
+    };
+    if needs.mpv {
+        println!("package: the app plays with libmpv: shipped in the AppImage and the Flatpak, needed by the others");
+    }
+    let packager = system::maintainer(app);
+    if (o.deb != Made::No || o.rpm != Made::No) && !system::has_address(packager) {
+        println!(
+            "package: the .deb's and .rpm's maintainer {packager:?} has no address, which Debian's tools want: set \
+             [package.metadata.kompoz] maintainer = \"Name <mail@example.com>\" (or the crate's authors)"
+        );
+    }
+    let staging = out.join(format!("{}-linux", app.package));
+    if staging.exists() {
+        std::fs::remove_dir_all(&staging).map_err(|e| format!("{}: {e}", staging.display()))?;
+    }
+    let mut made = Vec::new();
+
+    // The archive.
+    let top = format!("{}-{}-linux-{arch}", app.package, app.version);
+    let tree = staging.join("tree");
+    lay_out(root, app, &program, &target, &tree)?;
+    let debug = matches!(o.profile.as_str(), "dev" | "test");
+    if !debug {
+        strip(&tree.join("lib").join(&app.package).join(&app.bin), &arch)?;
+    }
+    validate(&tree, app)?;
+    let tar_dir = staging.join("tar");
+    copy_tree_links(&tree, &tar_dir)?;
+    write_file(&tar_dir.join("README.txt"), readme(app, &top, needs.mpv).as_bytes(), 0o644)?;
+    let tar_gz = out.join(format!("{top}.tar.gz"));
+    archive::write_tar_gz(&tar_dir, &top, &tar_gz)?;
+    made.push(tar_gz.clone());
+
+    // The AppImage.
+    let mut appimage = None;
+    if o.appimage {
+        let path = out.join(format!("{top}.AppImage"));
+        make_appimage(app, &tree, libmpv.as_deref(), &staging.join("AppDir"), &arch, &path)?;
+        made.push(path.clone());
+        appimage = Some(path);
+    }
+
+    // The Flatpak.
+    let mut flatpak = None;
+    if o.flatpak != Flatpak::No {
+        match builder() {
+            Some(builder) => {
+                let path = out.join(format!("{top}.flatpak"));
+                // (libmpv in a copy of the layout: the other packages ask the system for it)
+                let flatpak_tree = match &libmpv {
+                    Some(libmpv) => {
+                        let with = staging.join("flatpak-tree");
+                        let _ = std::fs::remove_dir_all(&with);
+                        copy_tree_links(&tree, &with)?;
+                        libraries::ship_with(libmpv, &with.join("lib").join(&app.package).join(MPV_FOLDER))?;
+                        with
+                    }
+                    None => tree.clone(),
+                };
+                let build =
+                    make_flatpak(app, &needs.sandbox, &builder, &flatpak_tree, &staging.join("flatpak"), &arch, &path)?;
+                made.push(path.clone());
+                flatpak = Some((builder, build));
+            }
+            None if o.flatpak == Flatpak::Required => {
+                return Err("no flatpak-builder (the system's, or Flathub's org.flatpak.Builder)".into());
+            }
+            None => println!(
+                "package: no flatpak-builder here (the system's, or `flatpak install --user flathub org.flatpak.Builder`): \
+                 the Flatpak isn't made"
+            ),
+        }
+    }
+
+    // The distributions' packages.
+    let deb = made_where(o.deb, "dpkg-deb", "the .deb", on_path("dpkg-deb").is_some())?.then(|| {
+        let path = out.join(format!("{top}.deb"));
+        system::make_deb(app, &tree, &staging.join("deb"), &arch, &needs, &path).map(|()| path)
+    });
+    let deb = deb.transpose()?;
+    made.extend(deb.clone());
+    let rpm = made_where(o.rpm, "rpmbuild", "the .rpm", on_path("rpmbuild").is_some())?.then(|| {
+        let path = out.join(format!("{top}.rpm"));
+        system::make_rpm(app, &tree, &staging.join("rpm"), &arch, &needs, &path).map(|()| path)
+    });
+    let rpm = rpm.transpose()?;
+    made.extend(rpm.clone());
+    let mut arch_package = None;
+    if o.aur != Made::No {
+        let dir = out.join(format!("{top}-aur"));
+        let build = made_where(o.aur, "makepkg (not as root)", "the AUR's package", system::makepkg_here())?;
+        let build_dir = staging.join("aur-build");
+        arch_package = system::make_aur(app, &tar_gz, &top, &arch, &needs, &dir, build.then_some(build_dir.as_path()))?;
+        made.push(dir);
+        if let Some(built) = &arch_package {
+            let path = out.join(built.file_name().ok_or("no package name")?);
+            std::fs::rename(built, &path).map_err(|e| format!("{}: {e}", path.display()))?;
+            arch_package = Some(path.clone());
+            made.push(path);
+        }
+    }
+
+    if o.check {
+        let checks = staging.join("check");
+        // (unpacked by the system's tar, run from where it lands, as a user would)
+        let unpacked = checks.join("tar");
+        let _ = std::fs::remove_dir_all(&unpacked);
+        std::fs::create_dir_all(&unpacked).map_err(|e| format!("{}: {e}", unpacked.display()))?;
+        run_checked(Command::new("tar").arg("-xzf").arg(&tar_gz).arg("-C").arg(&unpacked))?;
+        super::run_headless(&unpacked.join(&top).join("bin").join(&app.bin), &[], &checks.join("tar-run"))?;
+        if let Some(appimage) = &appimage {
+            // (without FUSE, as CI's runners and containers are: the runtime extracts itself and runs that)
+            let fuse = Path::new("/dev/fuse").exists()
+                && (on_path("fusermount3").is_some() || on_path("fusermount").is_some());
+            let env: &[(&str, &str)] = if fuse { &[] } else { &[("APPIMAGE_EXTRACT_AND_RUN", "1")] };
+            println!("package: the AppImage run {}", if fuse { "mounted (FUSE)" } else { "extracted (no FUSE)" });
+            super::run_headless(appimage, env, &checks.join("appimage-run"))?;
+        }
+        if let Some((builder, (manifest, build_dir))) = &flatpak {
+            check_flatpak(app, builder, manifest, build_dir, &checks.join("flatpak-run"))?;
+        }
+        // (each package unpacked by its own tools, or bsdtar, its /usr's program run from there)
+        let unpacked_run = |name: &str, unpack: &mut dyn FnMut(&Path) -> Result<(), String>| -> Result<(), String> {
+            let into = checks.join(name);
+            let _ = std::fs::remove_dir_all(&into);
+            std::fs::create_dir_all(&into).map_err(|e| format!("{}: {e}", into.display()))?;
+            unpack(&into)?;
+            super::run_headless(&into.join("usr/bin").join(&app.bin), &[], &checks.join(format!("{name}-run")))
+        };
+        if let Some(deb) = &deb {
+            run_checked(Command::new("dpkg-deb").arg("--info").arg(deb))?;
+            unpacked_run("deb", &mut |into| run_checked(Command::new("dpkg-deb").arg("-x").arg(deb).arg(into)))?;
+            lint(app, Linter::Lintian, debug, deb, None, &checks)?;
+        }
+        if let Some(rpm) = &rpm {
+            run_checked(Command::new("rpm").args(["-qp", "--requires"]).arg(rpm))?;
+            unpacked_run("rpm", &mut |into| unpack_rpm(rpm, into))?;
+            let filters = system::rpmlintrc(&staging.join("rpm"), app);
+            lint(app, Linter::Rpmlint, debug, rpm, Some(&filters), &checks)?;
+        }
+        if let Some(package) = &arch_package {
+            unpacked_run("arch", &mut |into| unpack_archive(package, into))?;
+            if let Some(namcap) = on_path("namcap") {
+                // (its errors failing, its warnings shown: the dependencies it guesses from links aren't ours,
+                // the libraries being loaded at run time)
+                let output = Command::new(namcap).arg(package).output().map_err(|e| format!("namcap: {e}"))?;
+                let text = String::from_utf8_lossy(&output.stdout);
+                print!("{text}");
+                if text.lines().any(|l| l.contains(" E: ")) {
+                    return Err(format!("{}: namcap found errors (above)", package.display()));
+                }
+            }
+        }
+    }
+    Ok(made)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Linter {
+    Lintian,
+    Rpmlint,
+}
+
+/// A package linted by its distribution's linter where it is installed (said where it isn't): lintian with Debian's
+/// profile (what Debian asks of a package; the one there is on other systems too), rpmlint with the package's
+/// filters. Its findings shown, its errors failing (but a maintainer without an address, which the packager said
+/// above, a debug build's program not stripped, as it is built, and a filter left unused); it unpacks the package into `dir`, not /tmp
+/// (which may be memory).
+fn lint(
+    app: &App,
+    linter: Linter,
+    debug: bool,
+    package: &Path,
+    filters: Option<&Path>,
+    dir: &Path,
+) -> Result<(), String> {
+    let name = match linter {
+        Linter::Lintian => "lintian",
+        Linter::Rpmlint => "rpmlint",
+    };
+    let Some(tool) = on_path(name) else {
+        println!("package: no {name} here: {} isn't linted", package.display());
+        return Ok(());
+    };
+    let tmp = dir.join(format!("{name}-tmp"));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
+    let mut command = Command::new(tool);
+    match linter {
+        Linter::Lintian => command.args(["--profile", "debian"]),
+        Linter::Rpmlint => command.args(filters.map(|f| vec!["-r".as_ref(), f.as_os_str()]).unwrap_or_default()),
+    };
+    println!("package: {name} {}", package.display());
+    let output =
+        command.arg(package).env("TMPDIR", &tmp).env("LC_ALL", "C").output().map_err(|e| format!("{name}: {e}"))?;
+    let _ = std::fs::remove_dir_all(&tmp);
+    let text = String::from_utf8_lossy(&output.stdout);
+    print!("{text}");
+    // (rpmlint's spelling dictionaries' and libraries' complaints left out)
+    let errors: Vec<&str> = text
+        .lines()
+        .filter(|l| l.contains(" E: ") || l.starts_with("E: "))
+        .filter(|l| !(l.contains(" malformed-contact ") && !system::has_address(system::maintainer(app))))
+        .filter(|l| !(debug && l.contains(" unstripped-binary-or-object ")))
+        // (rpmlint's error for a filter an app doesn't need, as one without duplicate files: shown, not failing)
+        .filter(|l| !l.contains(" unused-rpmlintrc-filter "))
+        .collect();
+    // (lintian's status 1, rpmlint's 2 and 3: it didn't run through; their others say what they found)
+    let failed = match linter {
+        Linter::Lintian => output.status.code() == Some(1),
+        Linter::Rpmlint => matches!(output.status.code(), Some(2 | 3)),
+    };
+    if failed {
+        eprint!("{}", String::from_utf8_lossy(&output.stderr));
+        return Err(format!("{name} {}: {}", package.display(), output.status));
+    }
+    if !errors.is_empty() {
+        return Err(format!("{}: {name} found {} error(s) (above)", package.display(), errors.len()));
+    }
+    Ok(())
+}
+
+/// Whether a package that needs `tool` is made: where it is (said where it isn't), required, or not asked for.
+fn made_where(made: Made, tool: &str, what: &str, there: bool) -> Result<bool, String> {
+    match made {
+        Made::No => Ok(false),
+        _ if there => Ok(true),
+        Made::Required => Err(format!("{what} needs {tool}, which isn't here")),
+        Made::WhereThere => {
+            println!("package: no {tool} here: {what} isn't made");
+            Ok(false)
+        }
+    }
+}
+
+/// A package (pacman's .tar.zst) unpacked by bsdtar.
+fn unpack_archive(package: &Path, into: &Path) -> Result<(), String> {
+    let tar = on_path("bsdtar").ok_or("bsdtar (libarchive) unpacks the package for its check: it isn't here")?;
+    run_checked(Command::new(tar).arg("-xf").arg(package).arg("-C").arg(into))
+}
+
+/// An .rpm unpacked: its payload as a cpio archive by rpm2cpio (which decompresses what rpmbuild compressed with
+/// zstd: bsdtar alone doesn't read such an rpm), unpacked by bsdtar.
+fn unpack_rpm(package: &Path, into: &Path) -> Result<(), String> {
+    let rpm2cpio = on_path("rpm2cpio").ok_or("rpm2cpio (rpm's) unpacks the .rpm for its check: it isn't here")?;
+    let tar = on_path("bsdtar").ok_or("bsdtar (libarchive) unpacks the .rpm for its check: it isn't here")?;
+    let mut payload = Command::new(rpm2cpio)
+        .arg(package)
+        .stdout(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("rpm2cpio: {e}"))?;
+    let cpio = payload.stdout.take().ok_or("rpm2cpio: no output")?;
+    let unpacked = Command::new(tar).args(["-xf", "-", "-C"]).arg(into).stdin(cpio).status();
+    let read = payload.wait().map_err(|e| format!("rpm2cpio: {e}"))?;
+    let unpacked = unpacked.map_err(|e| format!("bsdtar: {e}"))?;
+    if !read.success() || !unpacked.success() {
+        return Err(format!("{}: not unpacked (rpm2cpio {read}, bsdtar {unpacked})", package.display()));
+    }
+    Ok(())
+}
+
+/// The layout's tree copied, its links kept links.
+pub(crate) fn copy_tree_links(from: &Path, to: &Path) -> Result<(), String> {
+    let meta = std::fs::symlink_metadata(from).map_err(|e| format!("{}: {e}", from.display()))?;
+    if meta.file_type().is_symlink() {
+        let target = std::fs::read_link(from).map_err(|e| format!("{}: {e}", from.display()))?;
+        symlink(&target.to_string_lossy(), to)
+    } else if meta.is_dir() {
+        std::fs::create_dir_all(to).map_err(|e| format!("{}: {e}", to.display()))?;
+        for entry in std::fs::read_dir(from).map_err(|e| format!("{}: {e}", from.display()))?.flatten() {
+            copy_tree_links(&entry.path(), &to.join(entry.file_name()))?;
+        }
+        Ok(())
+    } else {
+        copy(from, to)?;
+        let mode = std::fs::metadata(from).map_err(|e| e.to_string())?.permissions();
+        std::fs::set_permissions(to, mode).map_err(|e| format!("{}: {e}", to.display()))
+    }
+}
+
+/// The desktop entry and the AppStream metadata validated by freedesktop's tools where they are installed
+/// (desktop-file-validate; appstreamcli without the network): their errors fail the package.
+fn validate(tree: &Path, app: &App) -> Result<(), String> {
+    let entry = tree.join("share/applications").join(format!("{}.desktop", app.id));
+    match on_path("desktop-file-validate") {
+        Some(tool) => run_checked(Command::new(tool).arg(&entry))?,
+        None => println!("package: no desktop-file-validate: the desktop entry isn't validated"),
+    }
+    let info = tree.join("share/metainfo").join(format!("{}.metainfo.xml", app.id));
+    match on_path("appstreamcli") {
+        Some(tool) => {
+            // (its warnings and hints shown — an app without a homepage, say, which a store would want — its
+            // errors failing; its exit status counts warnings too, so its lines are read, in English)
+            let output = Command::new(tool)
+                .args(["validate", "--no-net", "--no-color"])
+                .arg(&info)
+                .env("LC_ALL", "C")
+                .output()
+                .map_err(|e| format!("appstreamcli: {e}"))?;
+            let text = String::from_utf8_lossy(&output.stdout);
+            print!("{text}");
+            if text.lines().any(|l| l.starts_with("E:")) {
+                return Err(format!("{}: AppStream's validator found errors (above)", info.display()));
+            }
+        }
+        None => println!("package: no appstreamcli: the AppStream metadata isn't validated"),
+    }
+    Ok(())
+}
+
+fn pinned(list: &[(&str, &'static str)], arch: &str) -> Result<&'static str, String> {
+    list.iter().find(|(a, _)| *a == arch).map(|(_, sha)| *sha).ok_or_else(|| format!("no AppImage tools for {arch}"))
+}
+
+/// The AppDir of the layout at `dir` (with libmpv where the app plays with it), made into `out` by appimagetool.
+fn make_appimage(
+    app: &App,
+    tree: &Path,
+    libmpv: Option<&Path>,
+    dir: &Path,
+    arch: &str,
+    out: &Path,
+) -> Result<(), String> {
+    let host_arch = std::env::consts::ARCH;
+    let cache = super::cache_dir().join("appimage");
+    let tool = super::download_pinned(
+        &format!(
+            "https://github.com/AppImage/appimagetool/releases/download/{APPIMAGETOOL}/appimagetool-{host_arch}.AppImage"
+        ),
+        pinned(&APPIMAGETOOL_SHA256, host_arch)?,
+        &cache,
+        &format!("appimagetool-{APPIMAGETOOL}-{host_arch}.AppImage"),
+    )?;
+    write_file(&tool, &std::fs::read(&tool).map_err(|e| e.to_string())?, 0o755)?;
+    let runtime = super::download_pinned(
+        &format!("https://github.com/AppImage/type2-runtime/releases/download/{RUNTIME}/runtime-{arch}"),
+        pinned(&RUNTIME_SHA256, arch)?,
+        &cache,
+        &format!("runtime-{RUNTIME}-{arch}"),
+    )?;
+    let _ = std::fs::remove_dir_all(dir);
+    copy_tree_links(tree, &dir.join("usr"))?;
+    if let Some(libmpv) = libmpv {
+        libraries::ship_with(libmpv, &dir.join("usr/lib").join(&app.package).join(MPV_FOLDER))?;
+    }
+    // (appimagetool looks for AppStream's older name, `.appdata.xml`, and validates what it finds)
+    symlink(
+        &format!("{}.metainfo.xml", app.id),
+        &dir.join("usr/share/metainfo").join(format!("{}.appdata.xml", app.id)),
+    )?;
+    let launcher = format!(
+        "#!/bin/sh\n# {name}: the program in the AppImage, run with what it was given.\n\
+         HERE=\"$(dirname \"$(readlink -f \"$0\")\")\"\nexec \"$HERE/usr/lib/{package}/{bin}\" \"$@\"\n",
+        name = app.name,
+        package = app.package,
+        bin = app.bin
+    );
+    write_file(&dir.join("AppRun"), launcher.as_bytes(), 0o755)?;
+    write_file(&dir.join(format!("{}.desktop", app.id)), desktop_entry(app, &app.bin).as_bytes(), 0o644)?;
+    let icon = app.largest_icon().ok_or("no icon")?;
+    copy(&icon.path, &dir.join(format!("{}.png", app.id)))?;
+    symlink(&format!("{}.png", app.id), &dir.join(".DirIcon"))?;
+    let _ = std::fs::remove_file(out);
+    run_checked(
+        Command::new(&tool)
+            .env("APPIMAGE_EXTRACT_AND_RUN", "1")
+            .env("ARCH", arch)
+            // (its own extracted copy in a folder of its own, not the current one's)
+            .env("TMPDIR", dir.parent().unwrap_or(dir))
+            .arg("--runtime-file")
+            .arg(&runtime)
+            .arg(dir)
+            .arg(out),
+    )
+}
+
+/// flatpak-builder as it can be run here: the system's, or Flathub's app.
+fn builder() -> Option<Vec<String>> {
+    if on_path("flatpak-builder").is_some() {
+        return Some(vec!["flatpak-builder".into()]);
+    }
+    let installed = Command::new("flatpak").args(["info", "org.flatpak.Builder"]).output().ok()?;
+    installed.status.success().then(|| ["flatpak", "run", "org.flatpak.Builder"].map(String::from).to_vec())
+}
+
+fn command_of(parts: &[String]) -> Command {
+    let mut command = Command::new(&parts[0]);
+    command.args(&parts[1..]);
+    command
+}
+
+/// What the app's packages ask of the system (system.rs): each by the KompozR library of its build that needs it
+/// (stage 20: an app without the library asks for none of it). libmpv as the manifest says, else where the app has
+/// the mpv library and its program loads libmpv; polkit where it has the authentication library and the manifest's
+/// prompt text (the action installed with it); GStreamer with media; WPE WebKit with the WebView; the Flatpak's
+/// permissions ([`sandbox`]).
+fn needs(app: &App, linked: &crate::linked::Linked, program: &Path) -> Result<Needs, String> {
+    if app.authentication.is_some() && !linked.has_library("authentication") {
+        println!(
+            "package: [package.metadata.kompoz] authentication is set, but the app hasn't the authentication library: \
+             its polkit action is installed, polkit isn't asked for"
+        );
+    }
+    Ok(Needs {
+        mpv: match app.mpv {
+            Some(said) => said,
+            None => linked.has_library("mpv") && libraries::uses_mpv(None, program)?,
+        },
+        polkit: app.authentication.is_some() && linked.has_library("authentication"),
+        glibc: libraries::glibc_needed(program)?,
+        gstreamer: linked.has_library("media"),
+        wpe: linked.has_library("webview"),
+        sandbox: sandbox(app, &linked.libraries()),
+    })
+}
+
+/// The Flatpak's permissions the app's KompozR libraries need beyond a window's, the GPU's and the network's (what
+/// docs/limits.md says each needs in a Flatpak): the tray's StatusNotifierWatcher and notification server; the
+/// secret store's Secret Service; the media controls' MPRIS name (`org.mpris.MediaPlayer2.<id>`); feedbackd for
+/// haptics; every device for the camera (V4L2's). The notifications library's go through the portal (nothing to ask).
+pub(crate) fn sandbox(app: &App, libraries: &std::collections::BTreeSet<&str>) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut add = |library: &str, these: &[&str]| {
+        if libraries.contains(library) {
+            args.extend(these.iter().map(|a| a.to_string()));
+        }
+    };
+    add("tray", &["--talk-name=org.kde.StatusNotifierWatcher", "--talk-name=org.freedesktop.Notifications"]);
+    add("secrets", &["--talk-name=org.freedesktop.secrets"]);
+    add("haptics", &["--talk-name=org.sigxcpu.Feedback"]);
+    add("camera", &["--device=all"]);
+    if libraries.contains("media-control") {
+        // (kompoz-media-control's default name: the id's elements made legal, as its `sanitize_mpris_suffix`)
+        let id: Vec<String> = app
+            .id
+            .split('.')
+            .map(|e| e.chars().map(|c| if c.is_ascii_alphanumeric() || c == '_' { c } else { '_' }).collect())
+            .collect();
+        args.push(format!("--own-name=org.mpris.MediaPlayer2.{}", id.join(".")));
+    }
+    args
+}
+
+/// The Flatpak manifest: the layout (a `dir` source) installed into /app on the runtime, with the libraries' own
+/// permissions (`sandbox`).
+pub(crate) fn flatpak_manifest(app: &App, tree: &str, sandbox: &[String]) -> String {
+    let mut finish: Vec<&str> =
+        vec!["--share=ipc", "--socket=wayland", "--socket=fallback-x11", "--device=dri", "--share=network"];
+    finish.extend(sandbox.iter().map(String::as_str));
+    let quoted = |items: &[&str]| items.iter().map(|s| format!("\"{s}\"")).collect::<Vec<_>>().join(", ");
+    let json = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
+    format!(
+        "{{\n  \"id\": \"{id}\",\n  \"runtime\": \"org.freedesktop.Platform\",\n  \"runtime-version\": \
+         \"{FLATPAK_RUNTIME_VERSION}\",\n  \"sdk\": \"org.freedesktop.Sdk\",\n  \"command\": \"{bin}\",\n  \
+         \"finish-args\": [{finish}],\n  \"modules\": [\n    {{\n      \"name\": \"{package}\",\n      \
+         \"buildsystem\": \"simple\",\n      \"build-commands\": [\"cp -a bin lib share /app/\"],\n      \
+         \"sources\": [{{ \"type\": \"dir\", \"path\": \"{tree}\" }}]\n    }}\n  ]\n}}\n",
+        id = app.id,
+        bin = json(&app.bin),
+        finish = quoted(&finish),
+        package = json(&app.package),
+        tree = json(tree),
+    )
+}
+
+/// The Flatpak built from the layout at `tree` and exported as `out`; its manifest and build folder.
+fn make_flatpak(
+    app: &App,
+    sandbox: &[String],
+    builder: &[String],
+    tree: &Path,
+    dir: &Path,
+    arch: &str,
+    out: &Path,
+) -> Result<(PathBuf, PathBuf), String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let manifest = dir.join(format!("{}.json", app.id));
+    write_file(&manifest, flatpak_manifest(app, &tree.to_string_lossy(), sandbox).as_bytes(), 0o644)?;
+    let (build, repo) = (dir.join("build"), dir.join("repo"));
+    let flatpak_arch = if arch == "aarch64" { "aarch64" } else { "x86_64" };
+    run_checked(
+        command_of(builder)
+            .current_dir(dir)
+            .args(["--user", "--install-deps-from=flathub", "--force-clean", "--disable-rofiles-fuse"])
+            .arg(format!("--arch={flatpak_arch}"))
+            .arg(format!("--state-dir={}", dir.join(".flatpak-builder").display()))
+            .arg(format!("--repo={}", repo.display()))
+            .arg(&build)
+            .arg(&manifest),
+    )?;
+    let _ = std::fs::remove_file(out);
+    run_checked(
+        Command::new("flatpak")
+            .args(["build-bundle", &format!("--arch={flatpak_arch}")])
+            .arg(&repo)
+            .arg(out)
+            .arg(&app.id),
+    )?;
+    Ok((manifest, build))
+}
+
+/// The built Flatpak's program run in its sandbox (`flatpak-builder --run`: the build's /app on the runtime, its
+/// GL extension's Mesa) by the check's script.
+fn check_flatpak(app: &App, builder: &[String], manifest: &Path, build: &Path, dir: &Path) -> Result<(), String> {
+    let mut command = command_of(builder);
+    // (the sandbox's environment its own: what the program reads given through `env` in it)
+    command.arg("--run").arg(build).arg(manifest).args(["env", "KOMPOZ_HEADLESS=1"]);
+    // (Mesa's lavapipe from the runtime's GL extension, mounted at /usr/lib/<triple>/GL/default: as the other checks)
+    let arch = std::env::consts::ARCH;
+    command.arg(format!("VK_DRIVER_FILES=/usr/lib/{arch}-linux-gnu/GL/default/lib/vulkan/icd.d/lvp_icd.{arch}.json"));
+    // (the shot into /app, the build's own folder and the one the sandbox may write: build/files/ outside; taken
+    // out again after, so it isn't in a later export)
+    command.arg(format!("KOMPOZ_SCRIPT={}", super::CHECK_SCRIPT.replace("check.png", "/app/kompoz-check.png")));
+    // (its status said by a shell after it: Flathub's flatpak-builder passes none on)
+    command.args(["sh", "-c", &format!("{}; echo {}$?", app.bin, super::EXIT_MARKER)]);
+    let shot = build.join("files/kompoz-check.png");
+    let result = super::run_by_script_shot(command, &[], dir, &shot, true);
+    let _ = std::fs::rename(&shot, dir.join("check.png"));
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::package::desktop::tests::sample_app;
+
+    #[test]
+    fn the_manifest_installs_the_layout() {
+        let text = flatpak_manifest(&sample_app(), "/w/tree", &[]);
+        let manifest = crate::json::parse(&text).expect("JSON");
+        assert_eq!(manifest.get("id").as_str(), Some("dev.kompozr.showcase"));
+        assert_eq!(manifest.get("runtime-version").as_str(), Some(FLATPAK_RUNTIME_VERSION));
+        assert_eq!(manifest.get("command").as_str(), Some("showcase"));
+        assert!(manifest.get("finish-args").strings().contains(&"--device=dri".to_string()));
+        // (a core app's Flatpak talks to no service; each library adds its own)
+        assert!(!text.contains("--talk-name") && !text.contains("--own-name"), "{text}");
+        let app = sample_app();
+        assert!(sandbox(&app, &["core", "material3", "notifications"].into()).is_empty());
+        let all = sandbox(&app, &["camera", "core", "haptics", "media-control", "secrets", "tray"].into());
+        assert_eq!(
+            all,
+            [
+                "--talk-name=org.kde.StatusNotifierWatcher",
+                "--talk-name=org.freedesktop.Notifications",
+                "--talk-name=org.freedesktop.secrets",
+                "--talk-name=org.sigxcpu.Feedback",
+                "--device=all",
+                "--own-name=org.mpris.MediaPlayer2.dev.kompozr.showcase",
+            ]
+        );
+        let text = flatpak_manifest(&app, "/w/tree", &all);
+        let manifest = crate::json::parse(&text).expect("JSON");
+        assert!(manifest.get("finish-args").strings().ends_with(&all));
+        let module = &manifest.get("modules").as_array()[0];
+        assert_eq!(module.get("sources").as_array()[0].get("path").as_str(), Some("/w/tree"));
+    }
+
+    #[test]
+    fn the_readme_says_how_to_install() {
+        let text = readme(&sample_app(), "top", false);
+        assert!(text.contains("cp -r bin lib share ~/.local/"));
+        assert!(text.contains("./bin/showcase"));
+        assert!(!text.contains("polkit") && !text.contains("libmpv"));
+        assert!(readme(&sample_app(), "top", true).contains("libmpv2"));
+    }
+
+    #[test]
+    fn the_manual_page_says_what_the_program_is() {
+        let mut app = sample_app();
+        app.description = ".dotted \\ start\n\nSecond paragraph".into();
+        let page = man_page(&app);
+        assert!(page.starts_with(".TH \"SHOWCASE\" \"1\" \""), "{page}");
+        assert!(page.contains("\n.SH NAME\nshowcase \\- Every KompozR component\n"));
+        assert!(page.contains("\n.SH SYNOPSIS\n.B showcase\n.SH DESCRIPTION\n"));
+        assert!(page.contains("\n.SH DESCRIPTION\n\\&.dotted \\e start\n.PP\nSecond paragraph\n"));
+        assert!(page.ends_with("\n.SH SEE ALSO\nhttps://github.com/someone/KompozR\n"));
+        app.opens = Opens::Files;
+        app.mime_types = vec!["image/png".into()];
+        let page = man_page(&app);
+        assert!(page.contains("\n.B showcase\n[\\fIFILE\\fR]...\n") && page.contains("(image/png)"));
+    }
+
+    #[test]
+    fn the_authentication_prompt_has_its_action() {
+        let mut app = sample_app();
+        app.id = "dev.kompozr.My_App".into();
+        app.authentication = Some("Show <your> notes".into());
+        let policy = polkit_policy(&app, "Show <your> notes");
+        assert!(policy.contains("<action id=\"dev.kompozr.my-app.authenticate\">"));
+        assert!(policy.contains("<message>Show &lt;your&gt; notes</message>"));
+        assert!(policy.contains("<allow_active>auth_self</allow_active>"));
+        assert!(readme(&app, "top", false).contains("polkit-1/actions/dev.kompozr.my-app.policy"));
+    }
+}

@@ -1,0 +1,10 @@
+//! The program's Windows resources (its icon, its manifest: per-monitor DPI, UTF-8; its version); nothing elsewhere.
+
+use kompoz_platform::build::{WindowsResources, windows_resources};
+
+fn main() {
+    windows_resources(&WindowsResources {
+        name: "{{title}}",
+        icon: &["icons/icon-16.png", "icons/icon-32.png", "icons/icon-48.png", "icons/icon-256.png"],
+    });
+}

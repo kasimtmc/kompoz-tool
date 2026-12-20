@@ -1,0 +1,20 @@
+[workspace]
+resolver = "3"
+members = ["crates/kompoz-tool-core", "crates/kompoz-tool"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+# (the repository is local until it is published; this is where it will be)
+repository = "https://github.com/kasimtmc/kompoz-tool"
+rust-version = "1.90"
+
+[workspace.dependencies]
+kompoz-tool-core = { path = "crates/kompoz-tool-core", version = "0.1.0" }
+toml_edit = "0.25"
+semver = "1"
+
+[workspace.lints.clippy]
+# Closures read plainly as they are.
+type_complexity = "allow"

@@ -1,0 +1,21 @@
+[package]
+name = "kompoz-tool"
+description = "kompoz: KompozR's command-line tool — new apps, libraries added and removed, run, checked, previewed, packaged for every platform, the toolchain and licenses reported"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+readme = "../../README.md"
+keywords = ["kompozr", "compose", "gui", "cli"]
+categories = ["command-line-utilities", "development-tools", "gui"]
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "kompoz"
+path = "src/main.rs"
+
+[dependencies]
+kompoz-tool-core.workspace = true

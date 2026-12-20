@@ -1,0 +1,20 @@
+libmpv-2.dll (or mpv-2.dll)
+
+mpv's library: its client and render API (mpv, https://mpv.io), as shinchiro's mpv-winbuild-cmake builds it for
+Windows (https://github.com/shinchiro/mpv-winbuild-cmake), with FFmpeg (https://ffmpeg.org) and the other libraries
+that build links into it (libass, libplacebo, HarfBuzz, FreeType, the codecs' libraries and others).
+
+License: the GNU General Public License, version 2 or (at your option) any later version (GPL-2.0-or-later). mpv is
+built there with its GPL parts and FFmpeg with --enable-gpl, so the library as a whole is under the GPL; the
+libraries linked in keep their own, compatible licenses. The license's text:
+https://www.gnu.org/licenses/old-licenses/gpl-2.0.txt (version 3: https://www.gnu.org/licenses/gpl-3.0.txt).
+
+Source:
+- mpv: https://github.com/mpv-player/mpv (the build's commit is in its archive's name:
+  mpv-dev-<arch>-<date>-git-<commit>.7z)
+- FFmpeg: https://git.ffmpeg.org/ffmpeg.git
+- the build itself, naming every library and the version of each it builds:
+  https://github.com/shinchiro/mpv-winbuild-cmake (its releases: the same date's)
+
+This program loads the library at run time (it isn't linked into the program); whoever passes this folder on passes
+the library on under the GPL, its source available as above.

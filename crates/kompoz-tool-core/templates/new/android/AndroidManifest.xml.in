@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- KompozR draws with Vulkan 1.1 (Android 10, the app's minSdk, has it on every 64-bit device it launched on). -->
+    <uses-feature
+        android:name="android.hardware.vulkan.version"
+        android:required="true"
+        android:version="0x401000" />
+    <uses-feature
+        android:name="android.hardware.touchscreen"
+        android:required="false" />
+
+    <application
+        android:enableOnBackInvokedCallback="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="${kompozrLabel}"
+        android:theme="@style/KompozTheme">
+
+        <!-- configChanges keeps the activity (and the app in it) across rotation, size, density, dark mode, language
+             and text size: KompozR lays out again. An app that enters picture-in-picture (a video player:
+             LocalActivity's enterPictureInPictureMode, its parameters' auto-enter) adds
+             android:supportsPictureInPicture="true" to this activity; Android refuses it otherwise. stateUnchanged:
+             the keyboard of a focused field comes back with the app only if it was shown as the app went (without
+             it, Android shows it whenever the app is brought forward — its icon tapped, its task to the front). -->
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="density|fontScale|fontWeightAdjustment|grammaticalGender|keyboard|keyboardHidden|layoutDirection|locale|navigation|orientation|screenLayout|screenSize|smallestScreenSize|touchscreen|uiMode"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="stateUnchanged|adjustResize">
+            <!-- The app's library (KompozActivity loads it). -->
+            <meta-data
+                android:name="dev.kompozr.library"
+                android:value="${kompozrLibrary}" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

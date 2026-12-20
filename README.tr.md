@@ -1,0 +1,174 @@
+# kompoz
+
+[English](README.md)
+
+`kompoz`, Rust uygulama platformu [KompozR](https://github.com/kasimtmc/KompozR)'ın komut satırı aracıdır. Yeni
+uygulama oluşturur, KompozR kütüphanelerini ekler ve çıkarır, uygulamayı kaynakları değiştikçe yeniden çalıştırır,
+denetler, önizler, her platform için paketler. Araç zincirini ve uygulamanın dağıttığı lisansları raporlar, bazı
+kütüphanelerin istediği Rust dışı hazır parçaları kurar.
+
+```sh
+cargo install --path crates/kompoz-tool     # bu depodan (crates.io'dan sonra: `cargo install kompoz-tool`)
+kompoz new uygulamam --android
+cd uygulamam
+kompoz add media camera
+kompoz dev                                  # masaüstü; `kompoz dev web`, `kompoz dev android`
+kompoz package linux                        # ya da windows, macos, android, web
+kompoz doctor
+```
+
+## Yapı
+
+| Crate | Ne olduğu |
+| --- | --- |
+| `crates/kompoz-tool-core` | Aracın tamamı, bir Rust API'si olarak. Her komut bir modüldür (`new`, `add`, `doctor`, `licenses`, `repository`, `package`, `dev`, `check`, `preview`, `web`, …). KompozR'ın düzenleyici eklentileri ve geliştirici araçları bunu ya da `--json` ile `kompoz` programını kullanır. |
+| `crates/kompoz-tool` | `kompoz` programı: çekirdeğin üstünde ince bir komut satırı. |
+
+Araç, KompozR'ın hiçbir crate'ine bağlanmaz. KompozR hakkında bilmesi gereken her şeyi uygulamanın çözülmüş
+bağımlılık grafiğinden (`cargo metadata`, `cargo tree`) okur:
+
+- çatı crate'in `libraries.txt` dosyası (her crate'in hangi kütüphaneye ve özelliğe ait olduğu)
+- her crate'in `[package.metadata.kompoz]` bölümü
+- crate'lerin yanındaki `android/` Gradle modülleri ve izinleri
+- KompozR'ın LICENSE ve NOTICE dosyaları
+
+Bu sayede tek bir araç, uygulamanın kullandığı her KompozR sürümüyle çalışır. KompozR'ın yoldan, Git'ten ya da
+crates.io'dan gelmesi fark etmez.
+
+## Komutlar
+
+- **`kompoz new <ad> [--kotlin | --rust] [--android] [--web] [--framework <kaynak>]`**: Yeni bir uygulama oluşturur.
+  KompozR'ın nereden alınacağını `--framework` belirler:
+  - `path:<checkout>`
+  - `git[:<url>#tag=…|branch=…|rev=…]`
+  - `crates-io[:<sürüm>]`
+
+  KompozR crates.io'ya çıkana kadar varsayılan kaynak, aracın tanıdığı sürümün Git etiketidir
+  (`framework::PUBLISHED`).
+- **`kompoz add <kütüphane | özellik | crate[@sürüm]>…`**: Kütüphane ekler.
+  - **Cargo.toml:**
+    - Uygulama çatı crate'i (`kompoz`) kullanıyorsa kütüphanenin özelliği `kompoz`'un `features` listesine
+      eklenir.
+    - Kullanmıyorsa kütüphanenin crate'leri, uygulamanın öteki KompozR crate'leriyle aynı kaynaktan eklenir.
+    - Başka her crate `cargo add` ile eklenir.
+    - Cargo.toml'daki yorumlar ve düzen korunur.
+  - **Uyumluluk:** Çözülen grafik uyumluluk için denetlenir. Uygulamanın çekirdeğiyle uyuşmayan bir kütüphane geri
+    çıkarılır ve ne yapılacağı söylenir. `--force` verilirse kütüphane yine de tutulur.
+  - **Android:** Kütüphaneyle gelen Android modülleri ve izinler bildirilir.
+  - **Hazır parçalar:** Kütüphanenin ana makinede ve her `--target` için istediği parçalar indirilir. Araç önce neyi
+    indireceğini söyler ve `--yes` verilmediyse onay ister. `--no-fetch` indirmeyi atlar.
+  - `--dry-run` ve `--json` seçenekleri vardır.
+- **`kompoz remove <kütüphane | özellik | crate>…`**: `add` komutunun tersidir.
+  - Kütüphaneyi açan özellikler de kaldırılır.
+  - Giden modüller ve izinler bildirilir.
+  - Uygulamanın kendi izinlerinden yalnızca o kütüphanenin istediği izinler bildirilir.
+  - Artık hiçbir şeyin istemediği hazır paketler bildirilir.
+- **`kompoz dev [desktop | web | android]`**: Uygulamayı çalıştırır, kaynaklar değiştikçe yeniden başlatır ya da
+  yeniler.
+- **`kompoz check`**: `cargo check` çalıştırır, hataları Kotlin sözdizimli satırlarda gösterir (`kompoz-lsp` ile).
+- **`kompoz preview …`**: Uygulamanın önizlemelerini listeler ve çizer.
+- **`kompoz web build | serve`**: Uygulamayı web için derler ya da sunar.
+- **`kompoz package linux | windows | macos | android | web [--check]`**: Dağıtılacak paketi oluşturur: AppImage,
+  Flatpak, .deb, .rpm, AUR, MSIX/zip, .app/.dmg, APK/AAB ya da bir web klasörü. Kendi `android/` klasörü olmayan
+  uygulamaya, hedef klasöründe bir Gradle projesi üretilir.
+- **`kompoz windows-dist [<paket>]`**: Uygulamayı Windows için bir klasör olarak dizer.
+- **`kompoz licenses [--json] [--out <klasör>] [--target <üçlü>]`**: Hedef için çözülmüş grafikten uygulamanın
+  dağıttıklarının lisanslarını listeler:
+  - her crate'in lisansı ve lisans dosyaları
+  - PATENTS dosyaları
+  - KompozR'ın LICENSE ve NOTICE dosyaları
+  - pakete giren sistem kütüphaneleri
+  - kurulu hazır paketler
+- **`kompoz doctor [--json] [--sysinfo [--run]] [--install <parça>…] [--update] [--yes]`**: Araç zincirini
+  raporlar:
+  - Rust ve hedefleri
+  - Android SDK, NDK ve cargo-ndk
+  - web için nightly ve tarayıcılar
+  - Windows çapraz bağlayıcısı ve yazılım Vulkan'ı
+  - Linux paketleme araçları ve kütüphaneleri
+  - macOS araçları
+  - kompoz-lsp
+  - hazır paketler
+
+  Uygulamanın klasöründe çalıştırılırsa uygulamanın KompozR paketlerinin birbiriyle uyumlu olup olmadığını da
+  denetler. `--install` ve `--update` çalıştıracakları komutları gösterir ve yalnızca onay alınca (ya da `--yes`
+  ile) çalıştırır. `--sysinfo`, bir hata raporunun istediği bilgileri yazdırır.
+- **`kompoz packages list | install | remove | update | archive`**: Hazır paket deposunu ve yerel deposunu yönetir.
+
+## Uyumluluk bilgisi
+
+`kompoz doctor` ve `kompoz add`, her KompozR paketinin şu bölümünü okur:
+
+```toml
+[package.metadata.kompoz]
+part = "media"           # crate'in ait olduğu KompozR kütüphanesi
+core = ">=0.3, <0.5"     # çalıştığı KompozR çekirdekleri
+
+[package.metadata.kompoz.requires]
+kompoz-video = "0.3"     # istediği kardeş paketler ve sürümleri
+```
+
+Çatı crate ayrıca birlikte sınanmış sürümleri taşır: `[package.metadata.kompoz.tested]`. Bu bilgilerden hiçbirini
+belirtmeyen bir paket "belirtilmemiş" olarak raporlanır, hiçbir zaman "uyumlu" denmez.
+
+## Hazır paketler
+
+Bazı kütüphaneler, platformun vermediği Rust dışı parçalara ihtiyaç duyar:
+
+- Linux'ta `media` için parça parça GStreamer
+- `webview` için üç mimaride WPE WebKit
+- libmpv
+- Windows için Mesa lavapipe ve Vulkan yükleyicisi
+
+Bu parçalar bir kez derlenir ve bu deponun GitHub sürümlerinde (`packages-1`) dosya olarak yayımlanır.
+
+**Depo yapısı:**
+
+- Bir depo, bir `index.json` (biçim 1) ile her paket ve hedef için bir `.tar.gz` arşivinden oluşur.
+- `index.json` her paket için şunları listeler: ad, sürüm, revizyon, lisans, hangi kütüphaneler için olduğu,
+  bağımlılıkları ve arşivleri (hedef, dosya, boyut, SHA-256).
+- Her arşiv `kompoz-package.json`, `lib/`, `bin/` ve `share/licenses/<ad>/` içerir.
+
+**Güvenlik denetimleri:**
+
+- Arşivin SHA-256 özeti, hiçbir şey açılmadan önce denetlenir.
+- Klasörün dışına çıkan yollar reddedilir.
+
+**Kurulum:**
+
+- Paketler kullanıcıya özel bir depoya kurulur: `$KOMPOZ_PACKAGES_HOME`, yoksa `<veri klasörü>/kompoz/packages`.
+- Yerleşim `<hedef>/<ad>/` biçimindedir.
+- Yeni sürüm eskisinin yanına açılır, ardından eskisinin yerine geçer.
+- `kompoz package` ve `kompoz dev` kurulu paketleri burada bulur.
+
+**Başka kaynaklar ve indirme:**
+
+- `--repository <klasör>` (ya da `KOMPOZ_PACKAGES`), paketleri bir klasörden kurar. Bu, ağ olmadan çalışırken ve
+  sınamalarda işe yarar.
+- `kompoz packages archive`, bir klasörden arşivi ve onun dizin kaydını oluşturur.
+- İndirmeler `curl` ile yapılır ve SHA-256 özetlerine göre önbelleğe alınır.
+- İstenmedikçe hiçbir şey indirilmez.
+
+## Geliştirme
+
+```sh
+cargo test                                   # birim sınamaları; komutların geçici bir uygulamadaki sınaması
+KOMPOZR_SOURCE=/yol/KompozR cargo test       # KompozR checkout'u isteyen sınamalar bunu kullanır
+KOMPOZ_NEW_APP_TEST=1 KOMPOZR_SOURCE=… cargo test -p kompoz-tool --test new_app   # yeni uygulamaları derler, çalıştırır
+```
+
+`KOMPOZR_SOURCE` verilmezse sınamalar, bu deponun yanındaki KompozR checkout'unu (`../KompozR`) kullanır. O da
+yoksa checkout isteyen sınamalar atlanır.
+
+KompozR'ın kendi `cargo xtask new | package | dev | check | preview | web | windows-dist` komutları bu aracı
+çalıştırır. Aracı şu sırayla arar:
+
+1. `KOMPOZ_TOOL`
+2. PATH'teki `kompoz`
+3. KompozR checkout'unun yanındaki ya da `KOMPOZ_TOOL_SOURCE` ile belirtilen bu depo
+
+KompozR'ın CI'ı aracı `xtask/kompoz-tool.toml` dosyasındaki revizyondan kurar.
+
+## Lisans
+
+Apache-2.0 ([LICENSE](LICENSE)).
