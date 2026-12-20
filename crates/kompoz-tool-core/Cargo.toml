@@ -15,8 +15,8 @@ workspace = true
 toml_edit.workspace = true
 # (inflating zips and the prebuilt packages' archives; gzipping the web's modules; the PNG pictures)
 miniz_oxide = "0.9"
-# (version requirements as cargo reads them: `kompoz add` choosing compatible versions, `kompoz doctor`)
-semver.workspace = true
+# (KompozR's versions, tested set and compatibility matrix: `kompoz add` choosing compatible versions, `kompoz doctor`)
+kompoz-api-index.workspace = true
 
 # (`kompoz dev`'s file watching through the system's own events: inotify, ReadDirectoryChangesW; macOS's FSEvents
 # through its frameworks directly)

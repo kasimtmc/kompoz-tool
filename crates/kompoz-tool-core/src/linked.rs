@@ -129,20 +129,11 @@ pub(crate) fn linked(root: &Path, manifest: Option<&Path>, package: &str, target
     Ok(linked_of(&metadata, &tree, &table))
 }
 
-/// The libraries' table of the umbrella crate (`kompoz`) `cargo metadata` has, the newest where several are; an empty
-/// one where none is (an app depending on KompozR's crates directly: their own `part`s tell their libraries).
+/// The libraries' table of the umbrella crate (`kompoz`) `cargo metadata` has, the newest where several are — or, an
+/// app depending on KompozR's crates directly, the umbrella's beside its core's crate where cargo has it
+/// (`compat::tested_dir`); an empty one where none is (a third-party library is then named by its crate).
 pub(crate) fn umbrella_table(metadata: &Json) -> Result<crate::libraries::Table, String> {
-    let umbrella = metadata
-        .get("packages")
-        .as_array()
-        .iter()
-        .filter(|p| p.get("name").as_str() == Some("kompoz"))
-        .filter_map(|p| Some((crate::compat::version(p.get("version").as_str()?).ok()?, p)))
-        .max_by(|a, b| a.0.cmp(&b.0))
-        .and_then(|(_, p)| {
-            p.get("manifest_path").as_str().map(Path::new).and_then(Path::parent).map(Path::to_path_buf)
-        });
-    match umbrella {
+    match crate::compat::tested_dir(metadata) {
         Some(dir) if dir.join(crate::libraries::FILE).is_file() => crate::libraries::Table::of_umbrella(&dir),
         _ => Ok(crate::libraries::Table::default()),
     }
@@ -175,7 +166,11 @@ pub(crate) fn linked_of(metadata: &Json, tree: &str, table: &crate::libraries::T
             library: table
                 .library_of(&name.replace('-', "_"))
                 .map(|l| l.name.clone())
-                .or_else(|| p.get("metadata").get("kompoz").get("part").as_str().map(String::from)),
+                // (a library the table hasn't: a third-party one, named by its crate; `part` says only what it is)
+                .or_else(|| {
+                    matches!(p.get("metadata").get("kompoz").get("part").as_str(), Some("library" | "tool"))
+                        .then(|| name.to_string())
+                }),
             web_module: web.get("module").as_str().map(|m| dir.join(m)),
             web_files: web.get("files").strings().iter().map(|f| dir.join(f)).collect(),
         });
@@ -287,17 +282,17 @@ mod tests {
             .collect()
     }
 
-    /// A crate whose own manifest says its library (`part`), where no table has it.
+    /// A third-party library (`part = "library"`), which no table has: named by its crate.
     #[test]
-    fn a_crates_own_part_names_its_library() {
+    fn a_third_party_library_is_named_by_its_crate() {
         let metadata = json::parse(
             r#"{"packages":[{"name":"app","version":"0.1.0","manifest_path":"/a/Cargo.toml"},
             {"name":"kompoz-maps","version":"1.0.0","manifest_path":"/m/Cargo.toml",
-             "metadata":{"kompoz":{"part":"maps"}}}]}"#,
+             "metadata":{"kompoz":{"part":"library","core":"0.3"}}}]}"#,
         )
         .unwrap();
         let linked = linked_of(&metadata, "app v0.1.0\nkompoz-maps v1.0.0\n", &crate::libraries::Table::default());
-        assert_eq!(linked.libraries(), BTreeSet::from(["maps"]));
+        assert_eq!(linked.libraries(), BTreeSet::from(["kompoz-maps"]));
         assert!(umbrella_table(&metadata).unwrap().libraries.is_empty());
     }
 

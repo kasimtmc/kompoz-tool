@@ -105,9 +105,23 @@ pub struct Framework {
     pub source: Option<InlineTable>,
     /// The core's version in its graph.
     pub core_version: Option<String>,
+    /// KompozR's tested set and compatibility matrix, where the app's KompozR has them (compat.rs).
+    pub set: Option<crate::compat::Set>,
+    pub matrix: Option<crate::compat::Matrix>,
 }
 
 impl Framework {
+    /// The version of KompozR's `krate` that goes with the app's core: the newest the compatibility matrix has
+    /// tested with it, else the tested set's where the set is of that core.
+    pub fn tested_version(&self, krate: &str) -> Option<crate::compat::Version> {
+        let core = crate::compat::version(self.core_version.as_deref()?).ok()?;
+        if let Some(v) = self.matrix.as_ref().and_then(|m| m.newest_for_core(krate, &core)) {
+            return Some(v.clone());
+        }
+        let set = self.set.as_ref().filter(|s| s.core.as_ref() == Some(&core))?;
+        set.krate(krate).map(|c| c.version.clone())
+    }
+
     /// What `name` is for this app.
     pub fn resolve(&self, name: &str) -> Result<Wanted, String> {
         let (bare, version) = match name.split_once('@') {
@@ -207,6 +221,8 @@ pub fn framework_of(manifest_text: &str, metadata: &Json) -> Result<Framework, S
             .max_by(|a, b| a.0.cmp(&b.0))
             .map(|(_, p)| p)
     };
+    // (what can't be read of them is `kompoz doctor`'s to say)
+    let (set, matrix) = crate::compat::tested(metadata, &mut Vec::new());
     let features = match newest("kompoz").map(|p| p.get("features")) {
         Some(Json::Object(members)) => members.iter().map(|(k, v)| (k.clone(), v.strings())).collect(),
         _ => BTreeMap::new(),
@@ -217,6 +233,8 @@ pub fn framework_of(manifest_text: &str, metadata: &Json) -> Result<Framework, S
         umbrella,
         source,
         core_version: newest(crate::compat::CORE_CRATE).and_then(|p| p.get("version").as_str().map(String::from)),
+        set,
+        matrix,
     })
 }
 
@@ -289,7 +307,8 @@ pub fn apply(text: &str, edit: &Edit) -> Result<String, String> {
 
 /// The source table a library's crate is written with, from the app's other KompozR crates' (`kompoz` → `name`): a
 /// path is the same checkout's crate folder (`../kompoz-platform` beside → `../kompoz-media`, found in `crates/libs`
-/// or `crates/core`), a Git source the same repository and revision, a version the core's.
+/// or `crates/core`), a Git source the same repository and revision, a version the newest the compatibility matrix
+/// has tested with the app's core (else the tested set's, else the app's other KompozR crates' requirement).
 pub fn source_for(framework: &Framework, krate: &str, app_dir: &Path) -> Result<InlineTable, String> {
     let base = framework.source.clone().ok_or("the app has no KompozR dependency to take the library's source from")?;
     let mut t = InlineTable::new();
@@ -316,10 +335,10 @@ pub fn source_for(framework: &Framework, krate: &str, app_dir: &Path) -> Result<
             "the app takes KompozR from its workspace's dependencies: add {krate} to [workspace.dependencies] too"
         ));
     } else {
-        let version = base
-            .get("version")
-            .and_then(Value::as_str)
-            .map(String::from)
+        let version = framework
+            .tested_version(krate)
+            .map(|v| v.to_string())
+            .or_else(|| base.get("version").and_then(Value::as_str).map(String::from))
             .or_else(|| framework.core_version.as_deref().map(crate::framework::minor_requirement))
             .ok_or("no version of KompozR's to give the library")?;
         t.insert("version", Value::from(version));
@@ -540,10 +559,13 @@ pub fn add_or_remove(cwd: &Path, o: &Options, adding: bool) -> Result<Outcome, S
             }
             Wanted::ThirdParty { name, version } => {
                 if adding {
-                    third_party.push(match version {
-                        Some(v) => format!("{name}@{v}"),
-                        None => name,
-                    });
+                    // (a KompozR package the matrix knows: the version of it tested with the app's core)
+                    third_party.push(
+                        match version.or_else(|| framework.tested_version(&name).map(|v| v.to_string())) {
+                            Some(v) => format!("{name}@{v}"),
+                            None => name,
+                        },
+                    );
                 } else if has_dep(&name) {
                     outcome.edit.remove_crates.push(name);
                 } else {
@@ -726,6 +748,8 @@ kompoz-platform = { path = "../KompozR/crates/core/kompoz-platform", default-fea
             umbrella: true,
             source: None,
             core_version: Some("0.3.0".into()),
+            set: None,
+            matrix: None,
         }
     }
 
@@ -796,6 +820,25 @@ kompoz-platform = { path = "../KompozR/crates/core/kompoz-platform", default-fea
         assert_eq!(t.to_string(), r#"{ git = "https://github.com/kasimtmc/KompozR", tag = "v0.3.0" }"#);
         f.source = Some(InlineTable::new());
         assert_eq!(source_for(&f, "kompoz-media", Path::new("/a")).unwrap().to_string(), r#"{ version = "0.3" }"#);
+        // (the version the matrix tested with the app's core, else the set's of that core)
+        f.matrix = Some(
+            crate::compat::Matrix::parse(
+                "kompoz-compat-matrix 1\ntested\tkompoz-media\t0.3.0\t0.3.0\ntested\tkompoz-media\t0.3.2\t0.3.0\n\
+                 tested\tkompoz-media\t0.4.0\t0.4.0\n",
+            )
+            .unwrap(),
+        );
+        f.set = Some(
+            crate::compat::Set::parse(
+                "kompoz-set 1\ncore\t0.3.0\ncrate\tkompoz-camera\t0.3.1\tlibrary\tcamera\t0.3.0\n",
+            )
+            .unwrap(),
+        );
+        assert_eq!(source_for(&f, "kompoz-media", Path::new("/a")).unwrap().to_string(), r#"{ version = "0.3.2" }"#);
+        assert_eq!(source_for(&f, "kompoz-camera", Path::new("/a")).unwrap().to_string(), r#"{ version = "0.3.1" }"#);
+        f.core_version = Some("0.4.0".into());
+        assert_eq!(f.tested_version("kompoz-media").map(|v| v.to_string()).as_deref(), Some("0.4.0"));
+        assert_eq!(f.tested_version("kompoz-camera"), None);
     }
 
     #[test]

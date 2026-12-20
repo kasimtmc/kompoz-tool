@@ -9,10 +9,13 @@
 //! default is crates.io's `kompoz = "<version>"`; nothing else changes (`add` writes the library's crate as the
 //! app's other KompozR dependencies are written: the same source).
 //!
-//! The tool itself links none of KompozR's crates: what it needs of KompozR (the libraries' table, each package's
-//! `[package.metadata.kompoz]`, the Android modules, the web's JavaScript, the license files) it reads from the app's
-//! resolved dependency graph, where cargo has put them (a path, a Git checkout, the registry's sources), so one tool
-//! serves apps on any KompozR version it understands.
+//! The tool itself links none of KompozR's crates but one: what it needs of KompozR (the libraries' table, each
+//! package's `[package.metadata.kompoz]`, the tested set and the compatibility matrix, the Android modules, the web's
+//! JavaScript, the license files) it reads from the app's resolved dependency graph, where cargo has put them (a
+//! path, a Git checkout, the registry's sources), so one tool serves apps on any KompozR version it understands. The
+//! one is `kompoz-api-index` (std-only), whose `compat` module is KompozR's own reader of its versions, the set and
+//! the matrix: it comes the same way as an app's KompozR (the workspace's Cargo.toml: KompozR's Git repository at a
+//! revision until [`PUBLISHED`], then crates.io's version).
 
 use std::path::{Path, PathBuf};
 

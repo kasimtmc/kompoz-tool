@@ -1,8 +1,9 @@
 //! The `kompoz` program's commands on a temporary app (KompozR from the checkout `KOMPOZR_SOURCE` names, else
 //! `../KompozR` beside this repository; skipped without one): `new`, then `add` and `remove` of a library with an
-//! Android module (its feature in Cargo.toml, its module and permission said), `licenses`, `doctor --json`, and the
-//! prebuilt packages from a repository on disk (`packages archive`, `install`, `list`, `remove`) into a store of the
-//! test's own. Nothing is built (cargo's metadata and tree only) and nothing is downloaded.
+//! Android module (its feature in Cargo.toml, its module and permission said), `licenses`, `doctor --json` (the
+//! tested set and the compatibility matrix read, where the checkout has them), and the prebuilt packages from a
+//! repository on disk (`packages archive`, `install`, `list`, `remove`) into a store of the test's own. Nothing is
+//! built (cargo's metadata and tree only) and nothing is downloaded.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -60,6 +61,11 @@ fn commands_work_on_a_new_app() {
     assert!(manifest.contains("\"camera\""), "{manifest}");
     assert!(added.contains("\"applied\":true") && added.contains(":kompoz-camera"), "{added}");
     assert!(added.contains("android.permission.CAMERA"), "{added}");
+    // (a checkout with KompozR's tested set: the library's name is the set's, never its `part`)
+    let tested = checkout.join("crates/core/kompoz/kompoz-set.txt").is_file();
+    if tested {
+        assert!(added.contains("\"part\":\"library\",\"library\":\"camera\""), "{added}");
+    }
     let again = text(&kompoz(&app, &["add", "camera", "--no-fetch"], &store));
     assert!(again.contains("already enabled"), "{again}");
     let removed = text(&kompoz(&app, &["remove", "camera", "--json"], &store));
@@ -80,6 +86,10 @@ fn commands_work_on_a_new_app() {
     let doctor = text(&kompoz(&app, &["doctor", "--json"], &store));
     assert!(doctor.contains("\"area\":\"rust\"") && doctor.contains("\"compat\":{\"cores\":["), "{doctor}");
     assert!(doctor.contains("\"ok\":true"), "{doctor}");
+    if tested {
+        assert!(doctor.contains("\"matrix\":true") && !doctor.contains("\"set\":null"), "{doctor}");
+        assert!(!doctor.contains("\"library\":\"library\"") && !doctor.contains("\"library\":\"tool\""), "{doctor}");
+    }
 
     // the prebuilt packages: a repository on disk, a store of the test's
     let target = "x86_64-unknown-linux-gnu";

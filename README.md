@@ -55,19 +55,27 @@ Each command's own help: `kompoz <command> --help`.
 
 ## Compatibility metadata
 
-`kompoz doctor` and `kompoz add` read each KompozR package's metadata:
+`kompoz doctor` and `kompoz add` read each KompozR package's metadata, as KompozR defines it (the tool uses
+KompozR's own reader, the `compat` module of `kompoz-api-index`):
 
 ```toml
 [package.metadata.kompoz]
-part = "media"           # the KompozR library this crate belongs to
-core = ">=0.3, <0.5"     # the KompozR cores it works with
-
-[package.metadata.kompoz.requires]
-kompoz-video = "0.3"     # sibling packages it needs, and their versions
+part = "library"         # "core" (a crate of the core), "library" (an add-on) or "tool"
+core = "0.3.0"           # libraries and tools: the KompozR cores it works with (a Cargo version requirement)
 ```
 
-The umbrella crate also carries the tested set, `[package.metadata.kompoz.tested]`. A package that declares none
-of this is reported as "undeclared", never as compatible.
+- A package's requirements of its sibling libraries are its ordinary Cargo dependencies.
+- The umbrella crate `kompoz` ships two files beside its Cargo.toml:
+  - `kompoz-set.txt`: the tested set, every package of a release with the version tested together, and the
+    library each crate belongs to.
+  - `compat-matrix.txt`: each (package version, core version) pair that KompozR's CI built together.
+- A library's name comes from the tested set. A third-party library, which isn't in the set, is named by its crate.
+- When a library doesn't work with the app's core, the tool suggests the newest version of it tested with that
+  core. If there is none, it names the cores the library was tested with.
+- When `add` writes a library's crate with a crates.io version, it picks the newest version tested with the app's
+  core.
+- A package that declares no `core` is reported as "undeclared", never as compatible. A pair that was declared
+  compatible but never built together is reported as untested.
 
 ## Prebuilt packages
 

@@ -3,7 +3,8 @@
 //!
 //! A command works on an app: a crate found by [`project::AppCrate::find`] (`-p <package>` of the workspace it
 //! runs in, `--manifest-path <Cargo.toml>`, or the current folder's). What it needs of KompozR it reads from the
-//! app's resolved dependency graph ([`framework`]'s module documentation): the tool links none of KompozR's crates.
+//! app's resolved dependency graph ([`framework`]'s module documentation): the tool links none of KompozR's crates but
+//! `kompoz-api-index` (std-only), whose `compat` module reads KompozR's versions, tested set and matrix.
 
 pub mod add;
 pub mod android;

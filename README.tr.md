@@ -97,19 +97,28 @@ crates.io'dan gelmesi fark etmez.
 
 ## Uyumluluk bilgisi
 
-`kompoz doctor` ve `kompoz add`, her KompozR paketinin şu bölümünü okur:
+`kompoz doctor` ve `kompoz add`, her KompozR paketinin şu bölümünü KompozR'ın tanımladığı gibi okur (araç,
+KompozR'ın kendi okuyucusunu, `kompoz-api-index`'in `compat` modülünü kullanır):
 
 ```toml
 [package.metadata.kompoz]
-part = "media"           # crate'in ait olduğu KompozR kütüphanesi
-core = ">=0.3, <0.5"     # çalıştığı KompozR çekirdekleri
-
-[package.metadata.kompoz.requires]
-kompoz-video = "0.3"     # istediği kardeş paketler ve sürümleri
+part = "library"         # "core" (çekirdeğin bir crate'i), "library" (ek kütüphane) ya da "tool"
+core = "0.3.0"           # kütüphaneler ve araçlar: çalıştığı KompozR çekirdekleri (Cargo sürüm koşulu)
 ```
 
-Çatı crate ayrıca birlikte sınanmış sürümleri taşır: `[package.metadata.kompoz.tested]`. Bu bilgilerden hiçbirini
-belirtmeyen bir paket "belirtilmemiş" olarak raporlanır, hiçbir zaman "uyumlu" denmez.
+- Bir paketin kardeş kütüphanelerinden istediği sürümler, sıradan Cargo bağımlılıklarıdır.
+- Çatı crate `kompoz`, Cargo.toml'unun yanında iki dosya taşır:
+  - `kompoz-set.txt`: sınanmış takım; bir sürümün bütün paketleri, birlikte sınanan sürümleri ve her crate'in ait
+    olduğu kütüphane.
+  - `compat-matrix.txt`: KompozR'ın CI'ının birlikte derlediği her (paket sürümü, çekirdek sürümü) çifti.
+- Bir kütüphanenin adı sınanmış takımdan gelir. Takımda olmayan üçüncü taraf bir kütüphane, crate'inin adıyla
+  anılır.
+- Bir kütüphane uygulamanın çekirdeğiyle çalışmıyorsa araç, o çekirdekle sınanmış en yeni sürümünü önerir. Öyle
+  bir sürüm yoksa kütüphanenin sınandığı çekirdekleri söyler.
+- `add`, bir kütüphanenin crate'ini crates.io sürümüyle yazarken uygulamanın çekirdeğiyle sınanmış en yeni sürümü
+  seçer.
+- `core` belirtmeyen bir paket "belirtilmemiş" olarak raporlanır, hiçbir zaman "uyumlu" denmez. Uyumlu olduğu
+  belirtilip hiç birlikte derlenmemiş bir çift "sınanmamış" olarak raporlanır.
 
 ## Hazır paketler
 

@@ -13,7 +13,12 @@ rust-version = "1.90"
 [workspace.dependencies]
 kompoz-tool-core = { path = "crates/kompoz-tool-core", version = "0.1.0" }
 toml_edit = "0.25"
-semver = "1"
+# KompozR's versions, its tested set and compatibility matrix as KompozR itself reads them (the `compat` module of
+# KompozR's API index: std-only). THE "PUBLISHED OR NOT" SWITCH (as `framework::PUBLISHED`): until KompozR's crates
+# are on crates.io, its Git repository at a revision of stage 20's; once they are, `kompoz-api-index = "0.3"` (or the
+# release that has `compat`). Built offline, the revision must be in cargo's Git cache already (a `[patch]` doesn't
+# spare it: cargo still reads the Git source it patches).
+kompoz-api-index = { git = "https://github.com/kasimtmc/KompozR", rev = "4f03c22b202896c936856ef304b4d244236dc18d" }
 
 [workspace.lints.clippy]
 # Closures read plainly as they are.

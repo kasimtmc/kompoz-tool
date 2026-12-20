@@ -25,6 +25,15 @@ runs this tool.
   - fetches the prebuilt parts, after a yes
 - `kompoz doctor`: reports the toolchain, the app's compatibility, `--sysinfo` (and `--run` for the app's own
   report), and `--install <part>` / `--update` (each runs only after a yes).
+- Compatibility follows KompozR's own scheme (stage 20), read by KompozR's reader (`kompoz-api-index`'s `compat`
+  module, a Git dependency until KompozR is on crates.io):
+  - `[package.metadata.kompoz]`'s `part` (core, library, tool) and `core`
+  - sibling requirements from the Cargo dependencies, a library in two versions reported with who wants which
+  - the tested set (`kompoz-set.txt`) and the matrix (`compat-matrix.txt`) beside the umbrella's manifest: library
+    names, packages off the set, untested pairs, and the newest version tested with the app's core as the fix
+  - `add` writes a library's crates.io version as the newest tested with the app's core
+
+  The earlier draft keys (`part` as the library's name, `requires`, the umbrella's `tested` table) are gone.
 - `kompoz licenses`: the licenses of what an app ships, including PATENTS, KompozR's notices, the system libraries
   and the prebuilt packages. Output as text, JSON or a folder.
 - `kompoz packages`: the prebuilt package repository:
