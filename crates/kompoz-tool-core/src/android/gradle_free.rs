@@ -61,6 +61,86 @@ pub struct Output {
     pub permissions: Vec<String>,
 }
 
+/// How an app's APK is built (`kompoz package android`'s and `kompoz dev android`'s choice, [`way`]).
+#[derive(Debug)]
+pub enum Way {
+    Gradle,
+    /// Without Gradle, with these bridges (checked against the app's KompozR modules).
+    WithoutGradle(Bridges),
+}
+
+/// The way an app whose Android project is `project` and whose KompozR Android modules are `modules` is built:
+/// `asked`'s where it is given (`--gradle`: `Some(true)`; `--no-gradle`: `Some(false)`, the bridges then needed and
+/// checked, an error where they can't be used); else without Gradle where the app's own Kotlin/Java is only
+/// activities extending KompozActivity and the bridges (`bridges`: [`super::bridges::find`]'s) are there and of the
+/// app's KompozR, else with Gradle, saying why (`who`: the command's name).
+pub(crate) fn way(
+    asked: Option<bool>,
+    project: &Path,
+    bridges: Option<&Path>,
+    modules: &[crate::linked::AndroidModule],
+    who: &str,
+) -> Result<Way, String> {
+    let missing = || {
+        format!(
+            "KompozR's prebuilt Android bridges aren't here (`kompoz packages install {} --target android`, \
+             KOMPOZ_ANDROID_BRIDGES or --bridges <dir>)",
+            super::bridges::PACKAGE
+        )
+    };
+    let usable = |dir: &Path| -> Result<Bridges, String> {
+        let bridges = Bridges::read(dir)?;
+        check_bridges(&bridges, modules)?;
+        Ok(bridges)
+    };
+    match asked {
+        Some(true) => Ok(Way::Gradle),
+        Some(false) => {
+            let dir = bridges.ok_or_else(|| format!("--no-gradle: {}", missing()))?;
+            Ok(Way::WithoutGradle(usable(dir)?))
+        }
+        None => {
+            let why = match (app_activities(&project.join("app")), bridges) {
+                (Err(why), _) => why,
+                (Ok(_), None) => missing(),
+                (Ok(_), Some(dir)) => match usable(dir) {
+                    Ok(bridges) => return Ok(Way::WithoutGradle(bridges)),
+                    Err(why) => why,
+                },
+            };
+            println!("{who}: with Gradle: {why}");
+            Ok(Way::Gradle)
+        }
+    }
+}
+
+/// The bridges have each of the app's KompozR modules, of its version and, where the app's graph has a module's
+/// sources (KompozR by path or Git, a checkout), of those sources.
+pub(crate) fn check_bridges(bridges: &Bridges, modules: &[crate::linked::AndroidModule]) -> Result<(), String> {
+    for m in modules {
+        let b = bridges.modules.iter().find(|b| b.krate == m.krate).ok_or(format!(
+            "the bridges in {} have no module {}",
+            bridges.dir.display(),
+            m.krate
+        ))?;
+        if b.version != m.version {
+            return Err(format!(
+                "the bridges' {} is {}, the app links {} (KompozR {}'s bridges are needed)",
+                m.krate, b.version, m.version, m.version
+            ));
+        }
+        if m.dir.is_dir() && super::bridges::sources_hash(&m.dir)? != b.hash {
+            return Err(format!(
+                "{}'s Android sources ({}) aren't the bridges' (changed since they were built): build them again \
+                 (`cargo xtask android bridges` in KompozR) or build with Gradle (--gradle)",
+                m.krate,
+                m.dir.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The project's `app/build.gradle.kts` facts.
 #[derive(Debug, PartialEq)]
 pub struct GradleFacts {
@@ -649,6 +729,61 @@ mod tests {
         let more = "package a\nimport dev.kompozr.KompozActivity\nclass Main : KompozActivity() {\n    override fun onCreate() {}\n}\n";
         assert_eq!(trivial_activity(more), None);
         assert_eq!(trivial_activity("package a\nclass Probe : Instrumentation()\n"), None);
+    }
+
+    /// `package android`'s and `dev android`'s way: asked, else without Gradle where the app's Kotlin is only empty
+    /// activities and the bridges are there and of its KompozR (each module's version, its sources' hash where the
+    /// app has them), else with Gradle.
+    #[test]
+    fn the_way_is_asked_else_without_gradle_where_it_can_be() {
+        let place = std::env::temp_dir().join(format!("kompoz-way-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&place);
+        let write = |path: &str, text: &str| {
+            let path = place.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        let activity = "project/app/src/main/kotlin/a/b/MainActivity.kt";
+        write(activity, "package a.b\nimport dev.kompozr.KompozActivity\nclass MainActivity : KompozActivity()\n");
+        write("module/android/src/main/kotlin/K.kt", "class K");
+        let hash = super::super::bridges::sources_hash(&place.join("module/android")).unwrap();
+        let index = |version: &str, hash: &str| {
+            format!(
+                "format\t1\nkompozr\t0.3.0\nmin-sdk\t29\n\
+                 module\tkompoz-platform\t{version}\tdev.kompozr\t{hash}\tmodules/kompoz-platform\n"
+            )
+        };
+        write("bridges/kompozr-android-bridges.txt", &index("0.3.0", &hash));
+        write("old/kompozr-android-bridges.txt", &index("0.2.0", &hash));
+        write("other/kompozr-android-bridges.txt", &index("0.3.0", "0000"));
+        let project = place.join("project");
+        let module = |dir: &str| crate::linked::AndroidModule {
+            krate: "kompoz-platform".into(),
+            project: ":kompoz".into(),
+            version: "0.3.0".into(),
+            dir: place.join(dir),
+        };
+        let with = [module("module/android")];
+        let (bridges, old, other) = (place.join("bridges"), place.join("old"), place.join("other"));
+        let way = |asked, bridges: Option<&Path>, modules: &[crate::linked::AndroidModule]| {
+            way(asked, &project, bridges, modules, "test")
+        };
+        let without = |w: Result<Way, String>| matches!(w, Ok(Way::WithoutGradle(_)));
+        let gradle = |w: Result<Way, String>| matches!(w, Ok(Way::Gradle));
+        assert!(without(way(None, Some(&bridges), &with)));
+        assert!(without(way(Some(false), Some(&bridges), &with)));
+        assert!(gradle(way(Some(true), Some(&bridges), &with)));
+        // (no bridges; an older KompozR's; other sources': with Gradle unless --no-gradle, which fails)
+        for b in [None, Some(old.as_path()), Some(other.as_path())] {
+            assert!(gradle(way(None, b, &with)), "{b:?}");
+            assert!(way(Some(false), b, &with).is_err(), "{b:?}");
+        }
+        // (KompozR without its sources in the app's graph: crates.io's; the version alone checked)
+        assert!(without(way(None, Some(&other), &[module("none")])));
+        // (the app's own Kotlin: Gradle's)
+        write(activity, "package a.b\nclass MainActivity : KompozActivity() {\n    fun more() {}\n}\n");
+        assert!(gradle(way(None, Some(&bridges), &with)));
+        let _ = std::fs::remove_dir_all(&place);
     }
 
     #[test]

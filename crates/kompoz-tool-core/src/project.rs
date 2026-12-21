@@ -24,6 +24,10 @@ pub struct AppCrate {
     pub target_dir: PathBuf,
     /// Its `[package.metadata.kompoz]` id.
     pub id: Option<String>,
+    /// Its `[package.metadata.kompoz]` name (the one people see).
+    pub name: Option<String>,
+    /// Its version.
+    pub version: String,
 }
 
 impl AppCrate {
@@ -124,6 +128,8 @@ fn of_metadata(metadata: &Json, package: Option<&str>, manifest: Option<PathBuf>
         workspace: text(metadata, "workspace_root")?,
         target_dir: text(metadata, "target_directory")?,
         id: p.get("metadata").get("kompoz").get("id").as_str().map(String::from),
+        name: p.get("metadata").get("kompoz").get("name").as_str().map(String::from),
+        version: p.get("version").as_str().unwrap_or_default().to_string(),
     })
 }
 

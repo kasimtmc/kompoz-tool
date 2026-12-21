@@ -203,6 +203,8 @@ mod tests {
             workspace: PathBuf::from("/a/my-app"),
             target_dir: PathBuf::from("/a/my-app/target"),
             id: None,
+            name: None,
+            version: "0.1.0".into(),
         };
         let o = parse(&["--manifest-path", "/a/my-app/Cargo.toml", "--bin", "my-app", "--release", "list"]).unwrap();
         let command = build_command(&app, &o);

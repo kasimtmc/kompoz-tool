@@ -10,9 +10,10 @@
 //! - without Gradle (stage 20; android/gradle_free.rs): KompozR's prebuilt Android bridges, aapt2, and the tool's own
 //!   dex, zip and APK signature — what the app needs is Rust, cargo-ndk and the Android SDK. Chosen where the app
 //!   has no Kotlin/Java of its own (but activities extending KompozActivity with nothing in them) and the bridges
-//!   are there (`--bridges`, `KOMPOZ_ANDROID_BRIDGES`, the package store's), or with `--no-gradle`. The bridges
-//!   must be of the KompozR the app links: each module's version, and where the app's graph has a module's sources
-//!   (KompozR by path or Git), their hash.
+//!   are there (`--bridges`, `KOMPOZ_ANDROID_BRIDGES`, the package store's) and of the KompozR the app links (each
+//!   module's version, and where the app's graph has a module's sources — KompozR by path or Git —, their hash),
+//!   else with Gradle, saying why; with `--no-gradle` the bridges must be so. `kompoz dev android` chooses the same
+//!   way (gradle_free.rs's `way`).
 //! - with Gradle (`--gradle`, or where the above can't): `assembleDebug` / `assembleRelease` (and `bundle…`), offline
 //!   unless `--online`; a release build's APK and bundle signed by the tool.
 //!
@@ -23,7 +24,7 @@
 use super::app::App;
 use super::{Options, copy, run_checked};
 use crate::android::bridges::{self, Bridges};
-use crate::android::gradle_free;
+use crate::android::gradle_free::{self, Way};
 use crate::android::keystore::{self, Signer};
 use crate::linked::{self, AndroidModule};
 use std::collections::BTreeSet;
@@ -38,44 +39,26 @@ pub(crate) fn run(root: &Path, app: &App, o: &Options, out: &Path) -> Result<Vec
         println!("package: {} has no android/ project: made one in {}", app.package, project.display());
     }
     let abis: Vec<String> = if o.abis.is_empty() { DEFAULT_ABIS.map(String::from).to_vec() } else { o.abis.clone() };
-    let found = bridges::find(o.bridges.as_deref());
-    let gradle = match o.gradle {
-        Some(gradle) => gradle,
-        None => match (gradle_free::app_activities(&project.join("app")), &found) {
-            (Ok(_), Some(_)) => false,
-            (Err(why), _) => {
-                println!("package: with Gradle: {why}");
-                true
-            }
-            (Ok(_), None) => {
-                println!(
-                    "package: with Gradle: KompozR's prebuilt Android bridges aren't here (`kompoz packages install {} \
-                     --target android`, KOMPOZ_ANDROID_BRIDGES or --bridges <dir>)",
-                    bridges::PACKAGE
-                );
-                true
-            }
-        },
-    };
     let modules =
         linked::linked(root, Some(app.manifest.as_path()), &app.package, linked::ANDROID_TARGET)?.android_modules();
+    let way =
+        gradle_free::way(o.gradle, &project, bridges::find(o.bridges.as_deref()).as_deref(), &modules, "package")?;
+    let gradle = matches!(way, Way::Gradle);
     let apk = out.join(format!("{}-{}-android.apk", app.package, app.version));
     let aab = out.join(format!("{}-{}-android.aab", app.package, app.version));
     let mut made_files = vec![apk.clone()];
     if o.bundle {
         made_files.push(aab.clone());
     }
-    let permissions = if gradle {
-        with_gradle(app, o, &project, &abis, &apk, &aab)?;
-        None
-    } else {
-        let bridges_dir = found.ok_or(format!(
-            "--no-gradle: KompozR's prebuilt Android bridges aren't here (`kompoz packages install {} --target \
-             android`, KOMPOZ_ANDROID_BRIDGES or --bridges <dir>)",
-            bridges::PACKAGE
-        ))?;
-        let places = Places { project: &project, bridges: &bridges_dir, apk: &apk, aab: &aab };
-        Some(without_gradle(app, o, &abis, &modules, &places)?)
+    let permissions = match way {
+        Way::Gradle => {
+            with_gradle(app, o, &project, &abis, &apk, &aab)?;
+            None
+        }
+        Way::WithoutGradle(bridges) => {
+            let places = Places { project: &project, apk: &apk, aab: &aab };
+            Some(without_gradle(app, o, &abis, &modules, bridges, &places)?)
+        }
     };
     if o.check {
         // (signed by the tool: built without Gradle, or a release build)
@@ -107,7 +90,6 @@ fn signer(o: &Options) -> Result<(Signer, String), String> {
 
 struct Places<'a> {
     project: &'a Path,
-    bridges: &'a Path,
     apk: &'a Path,
     aab: &'a Path,
 }
@@ -117,40 +99,17 @@ fn without_gradle(
     o: &Options,
     abis: &[String],
     modules: &[AndroidModule],
+    bridges: Bridges,
     places: &Places,
 ) -> Result<Vec<String>, String> {
-    let bridges = Bridges::read(places.bridges)?;
-    println!("package: without Gradle, KompozR's Android bridges {} ({})", bridges.kompozr, places.bridges.display());
-    for m in modules {
-        let b = bridges.modules.iter().find(|b| b.krate == m.krate).ok_or(format!(
-            "the bridges in {} have no module {}",
-            places.bridges.display(),
-            m.krate
-        ))?;
-        if b.version != m.version {
-            return Err(format!(
-                "the bridges' {} is {}, the app links {} (KompozR {}'s bridges are needed)",
-                m.krate, b.version, m.version, m.version
-            ));
-        }
-        if m.dir.is_dir() && bridges::sources_hash(&m.dir)? != b.hash {
-            return Err(format!(
-                "{}'s Android sources ({}) aren't the bridges' (changed since they were built): build them again \
-                 (`cargo xtask android bridges` in KompozR) or build with Gradle (--gradle)",
-                m.krate,
-                m.dir.display()
-            ));
-        }
-    }
+    println!("package: without Gradle, KompozR's Android bridges {} ({})", bridges.kompozr, bridges.dir.display());
     let crate_ = app.crate_();
     let mut libraries = Vec::new();
     for abi in abis {
-        let triple = crate::dev::android::abi_triple(abi).ok_or(format!("no Rust target for the ABI {abi}"))?;
         if o.build {
             run_checked(&mut crate::dev::android::library_command(&crate_, abi))?;
         }
-        let library = format!("lib{}.so", app.package.replace('-', "_"));
-        libraries.push((abi.clone(), crate_.target_dir.join(triple).join("android").join(library)));
+        libraries.push((abi.clone(), crate::dev::android::library_file(&crate_, abi)?));
     }
     let (signer, signer_name) = signer(o)?;
     let input = gradle_free::Input {

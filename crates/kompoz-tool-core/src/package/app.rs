@@ -117,6 +117,8 @@ impl App {
             workspace: self.workspace.clone(),
             target_dir: self.target_dir.clone(),
             id: Some(self.id.clone()),
+            name: Some(self.name.clone()),
+            version: self.version.clone(),
         }
     }
 
@@ -302,7 +304,7 @@ pub(crate) fn validate_id(id: &str) -> Result<(), String> {
     }
 }
 
-fn capitalized(package: &str) -> String {
+pub(crate) fn capitalized(package: &str) -> String {
     package
         .split(['-', '_'])
         .filter(|w| !w.is_empty())
