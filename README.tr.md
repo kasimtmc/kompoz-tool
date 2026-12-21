@@ -45,6 +45,7 @@ crates.io'dan gelmesi fark etmez.
 
   KompozR crates.io'ya çıkana kadar varsayılan kaynak, aracın tanıdığı sürümün Git etiketidir
   (`framework::PUBLISHED`).
+- **`kompoz new --library <ad> [--path <klasör>] [--framework <kaynak>]`**: KompozR üzerine yeni bir kütüphane oluşturur: manifesti (`part = "library"`, çalıştığı çekirdek), `prelude`'u ile bir composable, ekransız bir test. Uyduğu kurallar KompozR'ın [kütüphaneler](https://github.com/kasimtmc/KompozR/blob/main/docs/reference/tr/libraries.md) sayfasındadır.
 - **`kompoz add <kütüphane | özellik | crate[@sürüm]>…`**: Kütüphane ekler.
   - **Cargo.toml:**
     - Uygulama çatı crate'i (`kompoz`) kullanıyorsa kütüphanenin özelliği `kompoz`'un `features` listesine

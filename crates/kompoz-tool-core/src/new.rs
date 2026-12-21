@@ -19,6 +19,11 @@
 //! .cargo/config.toml  with --web the web's check (`cargo +nightly check-web`)
 //! ```
 //!
+//! `kompoz new --library <name>` makes a library on top of KompozR instead (templates/library/; the rules it keeps
+//! are KompozR's docs/reference/en/libraries.md): its manifest (`part = "library"`, the core it works with, `kompoz`
+//! without default features), `src/lib.rs` (a composable and the `prelude`), `tests/<crate>.rs` (a headless test on
+//! one thread), README.md, .gitignore.
+//!
 //! Under a KompozR checkout's examples/ (taken by path) an app is a member of its workspace (as the examples are);
 //! elsewhere its own workspace. The id (reverse DNS) is `--id`, else `com.example.<name>`: change it to yours before
 //! shipping.
@@ -33,6 +38,11 @@ const MAIN_RS: &str = include_str!("../templates/new/main.rs.in");
 const LIB_KOTLIN: &str = include_str!("../templates/new/lib-kotlin.rs.in");
 const APP_KT: &str = include_str!("../templates/new/app.kt.in");
 const LIB_RUST: &str = include_str!("../templates/new/lib-rust.rs.in");
+const LIBRARY_TOML: &str = include_str!("../templates/library/Cargo.toml.in");
+const LIBRARY_RS: &str = include_str!("../templates/library/lib.rs.in");
+const LIBRARY_TEST: &str = include_str!("../templates/library/test.rs.in");
+/// KompozR's minimum Rust, which a new library declares (`rust-version`).
+pub const MSRV: &str = "1.95";
 const SETTINGS_GRADLE: &str = include_str!("../templates/new/android/settings.gradle.kts.in");
 const MANIFEST_XML: &str = include_str!("../templates/new/android/AndroidManifest.xml.in");
 const MAIN_ACTIVITY: &str = include_str!("../templates/new/android/MainActivity.kt.in");
@@ -60,7 +70,7 @@ pub(crate) const GRADLE_WRAPPER: [(&str, &[u8]); 4] = [
 
 const USAGE: &str = "usage: kompoz new <name> [--kotlin | --rust] [--path <dir>] [--id <reverse DNS>] [--title <text>] \
                      [--framework path:<checkout> | git[:<url>[#tag=…]] | crates-io[:<version>]] [--git] [--android] \
-                     [--web] [--force]";
+                     [--web] [--force]\n       kompoz new --library <name> [--path <dir>] [--title <text>] [--framework …] [--git] [--force]";
 
 /// What `kompoz new` makes.
 #[derive(Debug, Clone, PartialEq)]
@@ -79,6 +89,8 @@ pub struct Options {
     pub web: bool,
     /// Writes over the files of a folder that isn't empty.
     pub force: bool,
+    /// A library on top of KompozR, not an app.
+    pub library: bool,
 }
 
 impl Options {
@@ -94,6 +106,7 @@ impl Options {
             android: false,
             web: false,
             force: false,
+            library: false,
         }
     }
 }
@@ -115,6 +128,7 @@ pub fn parse_options(args: &[&str]) -> Result<Options, String> {
             "--android" => o.android = true,
             "--web" => o.web = true,
             "--force" => o.force = true,
+            "--library" => o.library = true,
             a if a.starts_with('-') => return Err(format!("{a}?\n{USAGE}")),
             a if o.name.is_empty() => o.name = a.to_string(),
             a => return Err(format!("{a}?\n{USAGE}")),
@@ -124,6 +138,11 @@ pub fn parse_options(args: &[&str]) -> Result<Options, String> {
         return Err(USAGE.into());
     }
     check_name(&o.name)?;
+    if o.library && (o.android || o.web || o.id.is_some()) {
+        return Err("--library: a library has no --android, --web or --id of its own (its platform parts: KompozR's \
+                    docs/reference/en/libraries.md)"
+            .into());
+    }
     Ok(o)
 }
 
@@ -266,6 +285,9 @@ pub fn create(o: &Options) -> Result<PathBuf, String> {
     }
     let crate_name = o.name.replace('-', "_");
     let title = o.title.clone().unwrap_or_else(|| title_of(&o.name));
+    if o.library {
+        return library(o, &dir, &source, &checkout, member, &crate_name, &title);
+    }
     let id = o.id.clone().unwrap_or_else(|| format!("com.example.{crate_name}"));
     crate::package::app::validate_id(&id)?;
     // (Android's package and Kotlin's: each part an identifier)
@@ -339,6 +361,65 @@ pub fn create(o: &Options) -> Result<PathBuf, String> {
     println!("new: {} ({}, {id}) in {}", title, if o.kotlin { "Kotlin's syntax" } else { "Rust's" }, dir.display());
     println!("new: cd {} && cargo run", dir.display());
     Ok(dir)
+}
+
+/// The core releases a library made with KompozR `version` declares it works with: that minor release
+/// (`0.3.2` → `0.3`; `1.4.0` → `1`), Cargo's requirement of the same as its dependency on `kompoz`.
+fn core_requirement(version: &str) -> String {
+    let mut parts = version.split('.');
+    match (parts.next(), parts.next()) {
+        (Some("0"), Some(minor)) => format!("0.{minor}"),
+        (Some(major), _) => major.to_string(),
+        _ => version.to_string(),
+    }
+}
+
+/// `kompoz new --library`: the library `o` names, in `dir`.
+fn library(
+    o: &Options,
+    dir: &Path,
+    source: &Source,
+    checkout: &Option<PathBuf>,
+    member: bool,
+    crate_name: &str,
+    title: &str,
+) -> Result<PathBuf, String> {
+    let version = match checkout {
+        Some(root) => framework::checkout_facts(root)?.0,
+        None => framework::FRAMEWORK_VERSION.to_string(),
+    };
+    let relative_to = member.then_some(dir);
+    let dependency = source.dependency("kompoz", relative_to)?;
+    let kompoz = format!("{{ {dependency}, default-features = false }}");
+    let kompoz_test = format!("{{ {dependency}, features = [\"test\"] }}");
+    let workspace =
+        if member { "" } else { "\n# A workspace of its own (not a member of a workspace above it).\n[workspace]\n" };
+    let core = core_requirement(&version);
+    let values: [(&str, &str); 8] = [
+        ("name", &o.name),
+        ("crate", crate_name),
+        ("title", &toml_text(title)),
+        ("msrv", MSRV),
+        ("core", &core),
+        ("kompoz", &kompoz),
+        ("kompoz_test", &kompoz_test),
+        ("workspace", workspace),
+    ];
+    write(&dir.join("Cargo.toml"), fill(LIBRARY_TOML, &values)?.as_bytes())?;
+    write(&dir.join("src/lib.rs"), fill(LIBRARY_RS, &values)?.as_bytes())?;
+    write(&dir.join(format!("tests/{crate_name}.rs")), fill(LIBRARY_TEST, &values)?.as_bytes())?;
+    write(&dir.join(".gitignore"), b"/target\n")?;
+    let readme = format!(
+        "# {title}\n\nA library for [KompozR](https://github.com/kasimtmc/KompozR) apps, made with `kompoz new --library`.\n\n\
+         ```rust\nuse {crate_name}::prelude::*;\n\nGreeting(name = \"KompozR\".to_string());\n```\n\n\
+         It works with KompozR {core} (`[package.metadata.kompoz] core`). Its test: `cargo test`.\n\n\
+         The rules a KompozR library keeps (its name, manifest, API, Kotlin syntax, platform parts, licences, tests):\n\
+         KompozR's [libraries](https://github.com/kasimtmc/KompozR/blob/main/docs/reference/en/libraries.md) page.\n"
+    );
+    write(&dir.join("README.md"), readme.as_bytes())?;
+    println!("new: the library {title} (KompozR {core}) in {}", dir.display());
+    println!("new: cd {} && cargo test", dir.display());
+    Ok(dir.to_path_buf())
 }
 
 /// An app's Android Gradle project made for it in `place` (`place/android/`) where it has none of its own (`kompoz
@@ -477,6 +558,37 @@ mod tests {
         assert!(parse_options(&["1app"]).is_err());
         assert!(parse_options(&[]).is_err());
         assert!(parse_options(&["a", "b"]).is_err());
+    }
+
+    #[test]
+    fn a_library_is_made() {
+        assert!(parse_options(&["calendar-kompoz", "--library"]).unwrap().library);
+        assert!(parse_options(&["calendar-kompoz", "--library", "--android"]).is_err());
+        assert!(parse_options(&["kompoz-calendar", "--library"]).is_err());
+        assert_eq!(core_requirement("0.3.2"), "0.3");
+        assert_eq!(core_requirement("1.4.0"), "1");
+        let parent = std::env::temp_dir().join(format!("kompoz-new-library-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&parent);
+        let mut o = Options::new("calendar-kompoz");
+        o.library = true;
+        o.path = Some(parent.clone());
+        o.framework = Some(Source::Registry { version: "0.3.0".into() });
+        let dir = create(&o).unwrap();
+        let manifest: toml_edit::DocumentMut =
+            std::fs::read_to_string(dir.join("Cargo.toml")).unwrap().parse().unwrap();
+        let kompoz = &manifest["package"]["metadata"]["kompoz"];
+        assert_eq!(kompoz["part"].as_str(), Some("library"));
+        assert_eq!(kompoz["core"].as_str(), Some("0.3"));
+        assert_eq!(manifest["package"]["rust-version"].as_str(), Some(MSRV));
+        assert_eq!(manifest["dependencies"]["kompoz"]["default-features"].as_bool(), Some(false));
+        assert!(manifest["dev-dependencies"]["kompoz"]["features"].to_string().contains("test"));
+        for file in ["src/lib.rs", "tests/calendar_kompoz.rs", "README.md", ".gitignore"] {
+            assert!(dir.join(file).is_file(), "{file}");
+        }
+        assert!(
+            std::fs::read_to_string(dir.join("tests/calendar_kompoz.rs")).unwrap().contains("use calendar_kompoz::")
+        );
+        std::fs::remove_dir_all(&parent).unwrap();
     }
 
     #[test]

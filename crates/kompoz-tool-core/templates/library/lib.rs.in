@@ -1,0 +1,25 @@
+//! {{title}}: a library on top of KompozR. Its rules (name, manifest, API, the Kotlin syntax, platform parts,
+//! licences, tests) are KompozR's docs/reference/en/libraries.md.
+//!
+//! ```text
+//! use {{crate}}::prelude::*;
+//!
+//! Greeting(name = "KompozR".to_string());
+//! ```
+
+#![allow(non_snake_case)]
+
+use kompoz::prelude::*;
+
+/// A greeting: "Hello, `name`!".
+///
+/// Kotlin: `Greeting(name: String, modifier: Modifier = Modifier)`
+#[kompozable]
+pub fn Greeting(name: String, #[default(Modifier)] modifier: Modifier) {
+    BasicText(text = format!("Hello, {name}!"), modifier = modifier);
+}
+
+/// What an app writes with: `use {{crate}}::prelude::*;` (no name another library's prelude has).
+pub mod prelude {
+    pub use crate::Greeting;
+}

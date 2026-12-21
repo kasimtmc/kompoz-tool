@@ -1,0 +1,34 @@
+[package]
+name = "{{name}}"
+description = "{{title}}, a library for KompozR apps"
+version = "0.1.0"
+edition = "2024"
+# (KompozR's minimum Rust: a library takes it, or a newer one)
+rust-version = "{{msrv}}"
+# (the licence your files are under, as an SPDX expression; ship its text beside this manifest)
+license = "Apache-2.0"
+keywords = ["kompozr", "compose", "gui"]
+categories = ["gui"]
+# (its index fragments go with it: the Kotlin syntax's view of its API)
+include = ["src/**", "tests/**", "kompoz-index/**", "README.md", "LICENSE*", "NOTICE*"]
+
+# What it is to KompozR (the manifest standard, KompozR's docs/reference/en/manifest.md): a library, and the core
+# releases it is built and tested with (Cargo's requirement syntax). Its dependency on `kompoz` asks for the same.
+[package.metadata.kompoz]
+part = "library"
+core = "{{core}}"
+
+[dependencies]
+# KompozR's core alone: enable only the features it uses (`material3`, `icons`, `media` …), so that an app adding
+# this library builds nothing more than it needs.
+kompoz = {{kompoz}}
+
+[dev-dependencies]
+# (the headless test rule: kompoz::test)
+kompoz = {{kompoz_test}}
+
+# Its test: composed headless, on one thread, as KompozR's own tests are.
+[[test]]
+name = "{{crate}}"
+harness = false
+{{workspace}}
