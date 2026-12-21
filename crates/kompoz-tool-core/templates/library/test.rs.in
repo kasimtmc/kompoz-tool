@@ -1,0 +1,22 @@
+//! {{title}}'s test: its composables composed headless (kompoz::test), found by what they show.
+
+#![allow(non_snake_case)]
+
+use kompoz::prelude::*;
+use kompoz::test::KompozTestRule;
+use {{crate}}::prelude::*;
+
+#[kompozable]
+fn Sample() {
+    Greeting(name = "KompozR".to_string());
+}
+
+fn the_greeting_is_shown() {
+    let rule = KompozTestRule::new(Sample);
+    rule.on_node_with_text("Hello, KompozR!").assert_exists();
+}
+
+fn main() {
+    the_greeting_is_shown();
+    println!("{{name}}: 1 test passed");
+}

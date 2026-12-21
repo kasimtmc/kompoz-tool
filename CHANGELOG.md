@@ -17,6 +17,10 @@ runs this tool.
   An app without its own Android project gets one generated in its target directory.
 - `kompoz new --framework path:<dir> | git[:<url>#…] | crates-io[:<version>]`: where KompozR comes from. The
   default is Git at the tag of KompozR 0.3.0 until KompozR is on crates.io (`framework::PUBLISHED`).
+- `kompoz new --library <name>`: a library on top of KompozR, keeping KompozR's rules for libraries (its
+  docs/reference/en/libraries.md): its manifest (`[package.metadata.kompoz] part = "library"`, the core it works
+  with, `kompoz` without default features, `rust-version` KompozR's 1.95), a composable with its `prelude`, a
+  headless test on one thread, a README. The tool's own `rust-version` is 1.95, KompozR's.
 - `kompoz add` / `kompoz remove`: KompozR libraries (the umbrella's features, or a library's crates), sub-features
   and third-party crates. Each call:
   - edits Cargo.toml, keeping its layout

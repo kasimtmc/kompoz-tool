@@ -5,6 +5,7 @@ use std::path::PathBuf;
 pub const USAGE: &str = "usage: kompoz <command> …
 
   new <name> [--kotlin | --rust] [--path <dir>] [--android] [--web] …   a new app
+  new --library <name> [--path <dir>] …           a new library on top of KompozR
   add <library | feature | crate>… …              a library added: Cargo.toml, Android, prebuilt parts
   remove <library | feature | crate>… …           a library taken away
   dev [desktop|web|android] …                     the app restarted as its sources change
