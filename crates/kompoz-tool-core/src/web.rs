@@ -161,9 +161,14 @@ pub(crate) fn artifact(mut cargo: Command, what: &str) -> Result<PathBuf, String
 /// The page's files, with the module: `<target dir>/web/<app>/`.
 pub(crate) fn build_dist(workspace: &Path, target_dir: &Path, app: &WebApp, release: bool) -> Result<PathBuf, String> {
     let wasm = build_wasm(workspace, app, release)?;
-    let dist = target_dir.join("web").join(&app.name);
+    let dist = dist_of(target_dir, app);
     put_page(workspace, app, &wasm, &dist)?;
     Ok(dist)
+}
+
+/// Where the page of `app` is put: `<target dir>/web/<app>/`.
+pub(crate) fn dist_of(target_dir: &Path, app: &WebApp) -> PathBuf {
+    target_dir.join("web").join(&app.name)
 }
 
 /// (stage 18) How the threaded decoding module is built: wasm32 with shared memory (`atomics`, `bulk-memory`; the

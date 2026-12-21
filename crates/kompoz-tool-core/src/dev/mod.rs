@@ -16,9 +16,11 @@
 //! kompoz dev web (-p <package> | --manifest-path <Cargo.toml>) [--bin <name>] [--release] [--port <n>]
 //!         [--threads] [--polling]
 //!     the app built for the web and served (`kompoz web serve`'s page), the page reloading at each build;
+//!     each build puts every file of the page again from its source (the module, the framework's JavaScript and
+//!     page, the libraries' modules and libraries.js), a change of the JavaScript alone too;
 //!     the app's state kept in the tab's sessionStorage across the reload, as the web platform keeps it across any;
-//!     with `--threads` (as `web serve --threads`) the threaded decoding module built once beside it and the page
-//!     cross-origin isolated
+//!     with `--threads` (as `web serve --threads`) the threaded decoding module built beside it at each build and
+//!     the page cross-origin isolated
 //! kompoz dev android (-p <package> | --manifest-path <Cargo.toml>) [--serial <device>] [--polling]
 //!     the app's APK (its own Gradle project, android/ beside its manifest, as `kompoz new --android` makes it;
 //!     else one the tool makes for it in its target directory, android.rs; for the device's ABI) built
@@ -28,13 +30,15 @@
 //!     Gradle project's own files (its Kotlin, manifest, resources) builds and installs the APK again
 //! ```
 //!
-//! What is watched: the app's workspace's packages' directories (`cargo metadata`), without their build output; the Gradle project too for Android. `--polling`: the files looked at twice a second instead of the system's events.
+//! What is watched: the directories of the app's workspace's packages and of every package its graph has from a path
+//! (`cargo metadata`: KompozR's crates where the app has KompozR from a path), without their build output; the
+//! Gradle project too for Android. `--polling`: the files looked at twice a second instead of the system's events.
 
 pub(crate) mod android;
 pub(crate) mod watch;
 
 use crate::project::AppCrate;
-use crate::web::{self, DevBuilds, Message, WebApp, artifact, build_dist};
+use crate::web::{self, DevBuilds, Message, WebApp, artifact};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
@@ -116,18 +120,39 @@ pub fn run(cwd: &Path, args: &[&str]) -> Result<(), String> {
     }
 }
 
-/// The directories watched: the app's workspace's packages' (their sources, manifests, resources).
+/// The directories watched: those of the app's workspace's packages and of every package its graph has from a path
+/// (their sources, manifests, resources, JavaScript): KompozR's crates where the app has KompozR from a path
+/// (`kompoz new --framework path:<dir>`), whose changes rebuild the app and, on the web, its page as well. (Cargo's
+/// full `metadata`; where it can't be had offline — a crate of another platform's not fetched —, the workspace's
+/// packages alone.)
 pub fn watched_dirs(app: &AppCrate) -> Result<Vec<PathBuf>, String> {
-    let mut metadata = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
-    metadata.current_dir(&app.workspace).args(["metadata", "--format-version", "1", "--no-deps", "--offline"]);
-    if let Some(manifest) = &app.manifest {
-        metadata.arg("--manifest-path").arg(manifest);
-    }
-    let out = metadata.stderr(Stdio::inherit()).output().map_err(|e| format!("cargo metadata: {e}"))?;
-    if !out.status.success() {
-        return Err("cargo metadata failed".into());
-    }
-    let mut dirs = manifest_dirs(&String::from_utf8_lossy(&out.stdout));
+    let metadata = |no_deps: bool| -> Result<String, String> {
+        let mut metadata = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+        metadata.current_dir(&app.workspace).args(["metadata", "--format-version", "1", "--offline"]);
+        if no_deps {
+            metadata.arg("--no-deps");
+        }
+        if let Some(manifest) = &app.manifest {
+            metadata.arg("--manifest-path").arg(manifest);
+        }
+        let out = metadata
+            .stderr(if no_deps { Stdio::inherit() } else { Stdio::null() })
+            .output()
+            .map_err(|e| format!("cargo metadata: {e}"))?;
+        if !out.status.success() {
+            return Err("cargo metadata failed".into());
+        }
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    let mut dirs = match metadata(false) {
+        Ok(json) => path_package_dirs(&json)?,
+        Err(_) => {
+            println!(
+                "dev: cargo metadata of the app's whole graph failed offline: its workspace's packages watched alone"
+            );
+            manifest_dirs(&metadata(true)?)
+        }
+    };
     dirs.sort();
     // (a package inside another's directory is watched with it)
     let mut kept: Vec<PathBuf> = Vec::new();
@@ -137,6 +162,19 @@ pub fn watched_dirs(app: &AppCrate) -> Result<Vec<PathBuf>, String> {
         }
     }
     Ok(kept)
+}
+
+/// The directories of the packages of `cargo metadata`'s JSON that come from a path (no `source`: the workspace's
+/// own, and path dependencies), not from a registry or Git.
+fn path_package_dirs(json: &str) -> Result<Vec<PathBuf>, String> {
+    let metadata = crate::json::parse(json)?;
+    Ok(metadata
+        .get("packages")
+        .as_array()
+        .iter()
+        .filter(|p| p.get("source").as_str().is_none())
+        .filter_map(|p| Path::new(p.get("manifest_path").as_str()?).parent().map(Path::to_path_buf))
+        .collect())
 }
 
 /// The directories of the packages `cargo metadata`'s JSON lists (their `manifest_path`s').
@@ -360,22 +398,51 @@ fn web_app(app: &AppCrate, o: &Options) -> WebApp {
 }
 
 fn web_session(app_crate: &AppCrate, o: &Options) -> Result<(), String> {
+    let listener =
+        std::net::TcpListener::bind(("127.0.0.1", o.port)).map_err(|e| format!("dev: port {}: {e}", o.port))?;
+    let (workspace, release) = (app_crate.workspace.clone(), o.release);
+    web_serve(app_crate, o, listener, move |app| web::build_wasm(&workspace, app, release))
+}
+
+/// The page's every file put into `dist` from where it comes from: the module `build` made of the app, the
+/// framework's JavaScript and page, the libraries' modules and libraries.js ([`web::put_page`]), the threaded
+/// decoding module where asked ([`web::put_threads`]) — at each build, so a change of any of them (a framework's
+/// kompoz.js or web.js edited, merged, checked out) is what the page reloads with.
+fn web_build(
+    app_crate: &AppCrate,
+    o: &Options,
+    app: &WebApp,
+    build: &impl Fn(&WebApp) -> Result<PathBuf, String>,
+) -> Result<PathBuf, String> {
     let (workspace, target_dir) = (app_crate.workspace.as_path(), app_crate.target_dir.as_path());
+    let wasm = build(app)?;
+    let dist = web::dist_of(target_dir, app);
+    web::put_page(workspace, app, &wasm, &dist)?;
+    web::put_threads(workspace, target_dir, app, &dist, o.release, o.threads)?;
+    Ok(dist)
+}
+
+/// The web session on `listener`: the app's module made by `build` (the web build; a test's stand-in), the page
+/// assembled ([`web_build`]) and served, and at each change of what is watched — the app's sources, the framework's
+/// where it comes from a path, its JavaScript alone too — assembled again and the page reloaded.
+fn web_serve(
+    app_crate: &AppCrate,
+    o: &Options,
+    listener: std::net::TcpListener,
+    build: impl Fn(&WebApp) -> Result<PathBuf, String>,
+) -> Result<(), String> {
     let app = web_app(app_crate, o);
     let changes = start_watching(app_crate, o, &[])?;
     let dist = loop {
-        match build_dist(workspace, target_dir, &app, o.release) {
+        match web_build(app_crate, o, &app, &build) {
             Ok(dist) => break dist,
-            Err(_) => {
-                println!("dev: the build failed (cargo's errors above); the next change builds it again");
+            Err(why) => {
+                println!("dev: the build failed ({why}; cargo's errors above); the next change builds it again");
                 while changes.next(Duration::from_secs(3600)).map_err(|()| "dev: the watcher stopped")?.is_none() {}
             }
         }
     };
-    web::put_threads(workspace, target_dir, &app, &dist, o.release, o.threads)?;
     let builds = Arc::new(DevBuilds::default());
-    let listener =
-        std::net::TcpListener::bind(("127.0.0.1", o.port)).map_err(|e| format!("dev: port {}: {e}", o.port))?;
     let (sender, messages) = std::sync::mpsc::channel();
     {
         let (dist, builds, isolated) = (dist.clone(), builds.clone(), o.threads);
@@ -394,15 +461,15 @@ fn web_session(app_crate: &AppCrate, o: &Options) -> Result<(), String> {
             continue;
         };
         println!("dev: changed: {}", said(&paths, &app_crate.workspace));
-        match build_dist(workspace, target_dir, &app, o.release) {
+        match web_build(app_crate, o, &app, &build) {
             Ok(_) => {
                 builds.failed.store(false, Ordering::SeqCst);
                 let n = builds.build.fetch_add(1, Ordering::SeqCst) + 1;
                 println!("dev: build {n}: the page reloads");
             }
-            Err(_) => {
+            Err(why) => {
                 builds.failed.store(true, Ordering::SeqCst);
-                println!("dev: the build failed (cargo's errors above); the page goes on as it was");
+                println!("dev: the build failed ({why}; cargo's errors above); the page goes on as it was");
             }
         }
     }
@@ -497,6 +564,135 @@ mod tests {
         assert_eq!(get(port, "/kompoz-dev/build?since=0"), r#"{"build":1,"failed":true}"#);
         assert!(started.elapsed() >= Duration::from_millis(300));
         std::fs::remove_dir_all(&dist).unwrap();
+    }
+
+    /// An app outside the framework's workspace with the framework from a path (`kompoz new --framework
+    /// path:<dir>`), a stand-in for it: the core's three crates with their JavaScript and page, and a library with a
+    /// module of its own. The app's own Cargo.lock already there (as an app's is).
+    fn app_on_a_framework_path(root: &Path) -> AppCrate {
+        let write = |path: &str, text: &str| {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        let krate = |name: &str, extra: &str| {
+            write(
+                &format!("framework/{name}/Cargo.toml"),
+                &format!("[package]\nname = \"{name}\"\nversion = \"0.3.0\"\nedition = \"2024\"\n{extra}"),
+            );
+            write(&format!("framework/{name}/src/lib.rs"), "");
+        };
+        krate("kompoz-platform", "");
+        write("framework/kompoz-platform/src/web/page/index.html", "<html><body>page</body></html>");
+        write("framework/kompoz-platform/src/web/page/app.js", "// app.js 1");
+        write("framework/kompoz-platform/src/web/web.js", "// web.js 1");
+        krate("kompoz-web", "");
+        write("framework/kompoz-web/js/kompoz.js", "// kompoz.js 1");
+        krate("kompoz-gpu", "");
+        write("framework/kompoz-gpu/src/device/webgpu/webgpu.js", "// webgpu.js 1");
+        krate("kompoz-lib", "\n[package.metadata.kompoz.web]\nmodule = \"web/lib.js\"\n");
+        write("framework/kompoz-lib/web/lib.js", "// lib.js 1");
+        let deps: String = ["kompoz-platform", "kompoz-web", "kompoz-gpu", "kompoz-lib"]
+            .iter()
+            .map(|c| format!("{c} = {{ path = \"../framework/{c}\" }}\n"))
+            .collect();
+        write(
+            "app/Cargo.toml",
+            &format!(
+                "[package]\nname = \"devapp\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\n{deps}\n\
+                 [workspace]\n"
+            ),
+        );
+        write("app/src/main.rs", "fn main() {}");
+        let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
+        let status = Command::new(cargo)
+            .current_dir(root.join("app"))
+            .args(["generate-lockfile", "--offline"])
+            .status()
+            .unwrap();
+        assert!(status.success());
+        AppCrate::find(None, None, &root.join("app")).unwrap()
+    }
+
+    /// (the bug: the framework's JavaScript served as the session found it, whatever changed after) A web session
+    /// of an app with the framework from a path: a change of the framework's JavaScript alone — the glue's kompoz.js,
+    /// the platform's web.js, a library's module — is watched, the page assembled again from it and reloaded, and
+    /// the new JavaScript is what the server sends. (The web build a stand-in: a module written as it is asked for.)
+    #[test]
+    fn a_change_of_the_frameworks_javascript_is_served_after_the_rebuild() {
+        let root = std::env::temp_dir().join(format!("kompoz-dev-web-js-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let app = app_on_a_framework_path(&root);
+        // The framework's crates are watched, not the app's alone.
+        let watched = watched_dirs(&app).unwrap();
+        for c in ["kompoz-platform", "kompoz-web", "kompoz-gpu", "kompoz-lib"] {
+            let dir = root.join("framework").join(c);
+            assert!(watched.iter().any(|w| w.canonicalize().ok().as_ref() == Some(&dir)), "{c}: {watched:?}");
+        }
+        assert!(watched.iter().any(|w| w.canonicalize().ok() == Some(root.join("app"))), "{watched:?}");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let module = root.join("built/app.wasm");
+        std::fs::create_dir_all(module.parent().unwrap()).unwrap();
+        {
+            let o = Options { target: "web".into(), port, ..Options::default() };
+            let module = module.clone();
+            std::thread::spawn(move || {
+                let built = |_: &WebApp| {
+                    std::fs::write(&module, b"\0asm").map_err(|e| e.to_string())?;
+                    Ok(module.clone())
+                };
+                let _ = web_serve(&app, &o, listener, built);
+            });
+        }
+        // (served once the first build is)
+        let up = Instant::now() + Duration::from_secs(60);
+        while get(port, "/kompoz.js") != "// kompoz.js 1" {
+            assert!(Instant::now() < up, "the session's server didn't start");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let served = |n: u32| {
+            [
+                ("/kompoz.js", "kompoz.js"),
+                ("/platform.js", "web.js"),
+                ("/app.js", "app.js"),
+                ("/webgpu.js", "webgpu.js"),
+                ("/kompoz-lib.js", "lib.js"),
+            ]
+            .iter()
+            .all(|(path, name)| get(port, path) == format!("// {name} {n}"))
+        };
+        assert!(served(1));
+        assert!(get(port, "/libraries.js").contains("from \"./kompoz-lib.js\""));
+        assert_eq!(get(port, "/kompoz-dev/build?since=-1"), r#"{"build":0,"failed":false}"#);
+        // The framework's JavaScript changed (a merge), no Rust.
+        let framework = root.join("framework");
+        std::fs::write(framework.join("kompoz-web/js/kompoz.js"), "// kompoz.js 2").unwrap();
+        std::fs::write(framework.join("kompoz-platform/src/web/web.js"), "// web.js 2").unwrap();
+        std::fs::write(framework.join("kompoz-platform/src/web/page/app.js"), "// app.js 2").unwrap();
+        std::fs::write(framework.join("kompoz-gpu/src/device/webgpu/webgpu.js"), "// webgpu.js 2").unwrap();
+        std::fs::write(framework.join("kompoz-lib/web/lib.js"), "// lib.js 2").unwrap();
+        // A build (the page told to reload: its ask answered with another build), and then the new files.
+        let until = Instant::now() + Duration::from_secs(60);
+        let mut since = 0u64;
+        loop {
+            let answer = get(port, &format!("/kompoz-dev/build?since={since}"));
+            let build: u64 = answer
+                .split_once("\"build\":")
+                .and_then(|(_, rest)| rest.split(',').next()?.parse().ok())
+                .unwrap_or(since);
+            assert!(!answer.contains("\"failed\":true"), "{answer}");
+            if build != since {
+                since = build;
+                if served(2) {
+                    break;
+                }
+            }
+            assert!(Instant::now() < until, "the new JavaScript wasn't served after the rebuild (build {since})");
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// The app's side of a restart, with a stand-in for an app (a shell that saves what it was told at `quit`): ended

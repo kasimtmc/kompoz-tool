@@ -54,4 +54,10 @@ runs this tool.
   build, `--keystore` / `--key-alias` its key (PKCS12 with PBES2, JKS; passwords in `KOMPOZ_KEYSTORE_PASSWORD`,
   `KOMPOZ_KEY_PASSWORD`). The debug key is made by the tool where there is none. SHA-1, SHA-256, HMAC, PBKDF2,
   AES-CBC, big integers, RSA and DER are the tool's own (no new dependency).
+- `kompoz dev` watches KompozR's crates too where the app has KompozR from a path (every path package of the
+  app's graph, not only its workspace's): a change of the framework rebuilds the app. `kompoz dev web` puts every
+  file of the page again at each build (the module, the framework's JavaScript and page, the libraries' modules
+  and libraries.js, the threaded decoding module with `--threads`), so a change of the framework's JavaScript
+  alone is served after the page reloads; before, the copies made when the session started were served until it
+  was restarted.
 - `kompoz-tool-core`: all of the above as a Rust API, for editor plugins and developer tools.
