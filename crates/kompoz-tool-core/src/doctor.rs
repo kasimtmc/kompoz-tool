@@ -11,10 +11,12 @@
 //! tools, the prebuilt packages). Parts a system package manager installs (a C cross linker) are said, not run: the
 //! tool doesn't run `sudo`.
 //!
-//! `--sysinfo` prints the block an issue report wants: the system, its CPU, memory, GPUs and display, the toolchain's
-//! and KompozR's versions, KompozR's environment variables; with `--run` (in an app's folder) also the app's own
-//! start-up report (`KOMPOZ_INFO=1`, run headless: its GPU backend and adapter, window system, loaded libraries, media
-//! engine, registered libraries — where its KompozR prints it).
+//! `--sysinfo` prints the block an issue report wants: the system, its CPU, memory, each GPU with its driver and
+//! Vulkan version, the display, the media engines the system has (Linux: GStreamer, libmpv), the toolchain's and
+//! KompozR's versions, KompozR's environment variables; in an app's folder also the app's version, its KompozR and
+//! the KompozR libraries it links; with `--run` the app's own start-up report too (`KOMPOZ_INFO=1`, run headless: its
+//! GPU backend and adapter, window system, loaded libraries, media engine, registered libraries — where its KompozR
+//! prints it). `--json` gives the same as JSON.
 
 use crate::project::AppCrate;
 use std::io::{BufRead, IsTerminal, Write};
@@ -676,15 +678,57 @@ fn run_plan(plan: &[Vec<String>], yes: bool) -> Result<(), String> {
     Ok(())
 }
 
-/// The system's facts for an issue report.
-pub fn sysinfo() -> String {
-    let mut t = String::from("kompoz doctor --sysinfo\n");
-    let line = |t: &mut String, k: &str, v: &str| t.push_str(&format!("{k:<14}{v}\n"));
-    line(
-        &mut t,
-        "tool",
-        &format!("kompoz {} (KompozR {})", env!("CARGO_PKG_VERSION"), crate::framework::FRAMEWORK_VERSION),
-    );
+/// The facts of an issue report (`--sysinfo`): each a name and what it says, in the order they are printed (a name
+/// may repeat: a GPU each, an environment variable each).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SysInfo {
+    pub facts: Vec<(String, String)>,
+    /// The app's own start-up report (`--run`): its `kompoz: info:` lines.
+    pub app_info: Option<Vec<String>>,
+}
+
+impl SysInfo {
+    fn add(&mut self, name: &str, value: impl Into<String>) {
+        self.facts.push((name.to_string(), value.into()));
+    }
+
+    /// The block as an issue wants it pasted.
+    pub fn to_text(&self) -> String {
+        let mut t = String::from("kompoz doctor --sysinfo\n");
+        for (k, v) in &self.facts {
+            t.push_str(&format!("{k:<16}{v}\n"));
+        }
+        if let Some(lines) = &self.app_info {
+            t.push_str("the app's own report (KOMPOZ_INFO=1, run headless):\n");
+            if lines.is_empty() {
+                t.push_str("  (the app printed no KOMPOZ_INFO block: its KompozR is older than the report)\n");
+            }
+            for l in lines {
+                t.push_str(&format!("  {l}\n"));
+            }
+        }
+        t
+    }
+
+    /// The same as JSON (`--sysinfo --json`: the editors' plugins put it in an issue).
+    pub fn to_json(&self) -> String {
+        let q = crate::json::quote;
+        let facts: Vec<String> =
+            self.facts.iter().map(|(k, v)| format!("{{\"name\":{},\"value\":{}}}", q(k), q(v))).collect();
+        let app = self.app_info.as_ref().map_or("null".to_string(), |lines| {
+            format!("[{}]", lines.iter().map(|l| q(l)).collect::<Vec<_>>().join(","))
+        });
+        format!("{{\"facts\":[{}],\"app_info\":{app}}}", facts.join(","))
+    }
+}
+
+/// The system's facts for an issue report: the tool, the system and its kernel, the CPU, the memory, each GPU with
+/// its driver, the display, the media engines the system has, the toolchain, KOMPOZ_* variables; in an app's folder
+/// (`app`) its version, its KompozR and the KompozR libraries it links — the machine's side of `KOMPOZ_INFO=1`'s
+/// block, without running the app.
+pub fn sysinfo(app: Option<&AppCrate>) -> SysInfo {
+    let mut s = SysInfo::default();
+    s.add("tool", format!("kompoz {} (KompozR {})", env!("CARGO_PKG_VERSION"), crate::framework::FRAMEWORK_VERSION));
     let os = if cfg!(target_os = "linux") {
         std::fs::read_to_string("/etc/os-release")
             .ok()
@@ -699,57 +743,28 @@ pub fn sysinfo() -> String {
     } else {
         std::env::consts::OS.into()
     };
-    line(&mut t, "system", &format!("{os} ({})", std::env::consts::ARCH));
+    s.add("system", format!("{os} ({})", std::env::consts::ARCH));
     if let Some(kernel) = version_of("uname", &["-sr"]).filter(|_| !cfg!(windows)) {
-        line(&mut t, "kernel", &kernel);
+        s.add("kernel", kernel);
     }
-    if let Ok(cpu) = std::fs::read_to_string("/proc/cpuinfo") {
-        let model = cpu.lines().find_map(|l| {
-            l.strip_prefix("model name").and_then(|r| r.split_once(':')).map(|(_, v)| v.trim().to_string())
-        });
-        let cores = cpu.lines().filter(|l| l.starts_with("processor")).count();
-        line(&mut t, "cpu", &format!("{} ({cores} threads)", model.unwrap_or_default()));
+    let threads = std::thread::available_parallelism().map_or(0, |n| n.get());
+    if let Some(cpu) = cpu_name() {
+        s.add("cpu", format!("{cpu} ({threads} threads)"));
     }
-    if let Ok(mem) = std::fs::read_to_string("/proc/meminfo") {
-        let kb = |key: &str| {
-            mem.lines().find_map(|l| l.strip_prefix(key)?.split_whitespace().next()?.parse::<u64>().ok()).unwrap_or(0)
-        };
-        line(
-            &mut t,
+    if let Some((total, available)) = memory_gib() {
+        s.add(
             "memory",
-            &format!(
-                "{:.1} GiB, {:.1} GiB available",
-                kb("MemTotal:") as f64 / 1048576.0,
-                kb("MemAvailable:") as f64 / 1048576.0
-            ),
+            match available {
+                Some(a) => format!("{total:.1} GiB, {a:.1} GiB available"),
+                None => format!("{total:.1} GiB"),
+            },
         );
     }
-    let gpus = Command::new("vulkaninfo")
-        .arg("--summary")
-        .output()
-        .ok()
-        .map(|o| {
-            String::from_utf8_lossy(&o.stdout)
-                .lines()
-                .filter_map(|l| {
-                    l.trim()
-                        .strip_prefix("deviceName")
-                        .and_then(|r| r.split_once('='))
-                        .map(|(_, v)| v.trim().to_string())
-                })
-                .collect::<Vec<_>>()
-        })
-        .filter(|g| !g.is_empty())
-        .or_else(|| {
-            let o = Command::new("lspci").output().ok()?;
-            let found: Vec<String> = String::from_utf8_lossy(&o.stdout)
-                .lines()
-                .filter(|l| l.contains("VGA") || l.contains("3D controller") || l.contains("Display controller"))
-                .map(|l| l.split_once(": ").map_or(l, |(_, v)| v).to_string())
-                .collect();
-            (!found.is_empty()).then_some(found)
-        });
-    line(&mut t, "gpu", &gpus.map(|g| g.join("; ")).unwrap_or_else(|| "(vulkaninfo and lspci said nothing)".into()));
+    let gpus = vulkan_devices().or_else(other_gpus);
+    match gpus {
+        Some(gpus) => gpus.into_iter().for_each(|g| s.add("gpu", g)),
+        None => s.add("gpu", "(vulkaninfo and the system's tools said nothing)"),
+    }
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
     let display = [
         env("XDG_SESSION_TYPE").map(|v| format!("session {v}")),
@@ -758,19 +773,187 @@ pub fn sysinfo() -> String {
         env("XDG_CURRENT_DESKTOP").map(|v| format!("desktop {v}")),
     ];
     let display: Vec<String> = display.into_iter().flatten().collect();
-    line(&mut t, "display", &if display.is_empty() { "(none said)".to_string() } else { display.join(", ") });
-    line(&mut t, "rustc", &version_of("rustc", &["-V"]).unwrap_or_default());
-    line(&mut t, "cargo", &version_of("cargo", &["-V"]).unwrap_or_default());
+    if !cfg!(windows) && !cfg!(target_os = "macos") {
+        s.add("display", if display.is_empty() { "(none said)".to_string() } else { display.join(", ") });
+    }
+    if cfg!(target_os = "linux") {
+        // (the media library's engines: GStreamer, else none; the mpv library's libmpv)
+        let gstreamer = crate::package::find_system_library("libgstreamer-1.0.so.0").map(|_| {
+            version_of("gst-inspect-1.0", &["--version"])
+                .and_then(|v| v.rsplit(' ').next().map(|v| format!("GStreamer {v}")))
+                .unwrap_or_else(|| "GStreamer".into())
+        });
+        let mpv = crate::package::find_system_library("libmpv.so.2").map(|_| "libmpv 2".to_string());
+        let media: Vec<String> = [gstreamer, mpv].into_iter().flatten().collect();
+        s.add("media", if media.is_empty() { "(no GStreamer, no libmpv)".to_string() } else { media.join(", ") });
+    }
+    s.add("rustc", version_of("rustc", &["-V"]).unwrap_or_default());
+    s.add("cargo", version_of("cargo", &["-V"]).unwrap_or_default());
+    if let Some(app) = app {
+        s.add("app", format!("{} {}", app.package, app.version));
+        match app_kompozr(app) {
+            Ok((cores, libraries)) => {
+                s.add("app's KompozR", if cores.is_empty() { "(none in its graph)".to_string() } else { cores });
+                s.add("app's libraries", libraries);
+            }
+            Err(e) => s.add("app's KompozR", format!("(cargo said: {e})")),
+        }
+    }
     let mut vars: Vec<(String, String)> = std::env::vars().filter(|(k, _)| k.starts_with("KOMPOZ")).collect();
     vars.sort();
     for (k, v) in vars {
-        line(&mut t, "env", &format!("{k}={v}"));
+        s.add("env", format!("{k}={v}"));
     }
-    t
+    s
 }
 
-/// The app's own start-up report: its program run headless with `KOMPOZ_INFO=1` and a script that quits.
-fn app_info(app: &AppCrate) -> Result<String, String> {
+/// The CPU's model: /proc/cpuinfo's (lscpu's on ARM, whose cpuinfo names none), sysctl's on macOS, the registry's on
+/// Windows.
+fn cpu_name() -> Option<String> {
+    let model = |text: &str, key: &str| {
+        text.lines().find_map(|l| {
+            l.trim_start().strip_prefix(key).and_then(|r| r.split_once(':')).map(|(_, v)| v.trim().to_string())
+        })
+    };
+    if let Ok(cpu) = std::fs::read_to_string("/proc/cpuinfo") {
+        return model(&cpu, "model name").or_else(|| {
+            let o = Command::new("lscpu").output().ok()?;
+            model(&String::from_utf8_lossy(&o.stdout), "Model name")
+        });
+    }
+    if cfg!(target_os = "macos") {
+        return version_of("sysctl", &["-n", "machdep.cpu.brand_string"]);
+    }
+    if cfg!(windows) {
+        let key = r"HKLM\HARDWARE\DESCRIPTION\System\CentralProcessor\0";
+        let o = Command::new("reg").args(["query", key, "/v", "ProcessorNameString"]).output().ok()?;
+        return String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .find_map(|l| l.split_once("REG_SZ").map(|(_, v)| v.trim().to_string()));
+    }
+    None
+}
+
+/// The memory, GiB: all and (where the system says) available.
+fn memory_gib() -> Option<(f64, Option<f64>)> {
+    const GIB: f64 = 1024.0 * 1024.0 * 1024.0;
+    if let Ok(mem) = std::fs::read_to_string("/proc/meminfo") {
+        let kb = |key: &str| {
+            mem.lines().find_map(|l| l.strip_prefix(key)?.split_whitespace().next()?.parse::<u64>().ok()).unwrap_or(0)
+        };
+        return Some((kb("MemTotal:") as f64 * 1024.0 / GIB, Some(kb("MemAvailable:") as f64 * 1024.0 / GIB)));
+    }
+    if cfg!(target_os = "macos") {
+        let bytes: f64 = version_of("sysctl", &["-n", "hw.memsize"])?.parse().ok()?;
+        return Some((bytes / GIB, None));
+    }
+    if cfg!(windows) {
+        let o = Command::new("powershell")
+            .args(["-NoProfile", "-Command", "(Get-CimInstance Win32_OperatingSystem | ForEach-Object { \"$($_.TotalVisibleMemorySize) $($_.FreePhysicalMemory)\" })"])
+            .output()
+            .ok()?;
+        let text = String::from_utf8_lossy(&o.stdout);
+        let mut kb = text.split_whitespace().filter_map(|v| v.parse::<f64>().ok());
+        let total = kb.next()?;
+        return Some((total * 1024.0 / GIB, kb.next().map(|free| free * 1024.0 / GIB)));
+    }
+    None
+}
+
+/// Each Vulkan device with its driver, as `vulkaninfo --summary` says them: `name (driver info; Vulkan version;
+/// kind)`.
+fn vulkan_devices() -> Option<Vec<String>> {
+    let o = Command::new("vulkaninfo").arg("--summary").output().ok()?;
+    let devices = vulkan_summary_devices(&String::from_utf8_lossy(&o.stdout));
+    (!devices.is_empty()).then_some(devices)
+}
+
+/// [`vulkan_devices`]' reading of the summary's `GPU<n>:` blocks.
+fn vulkan_summary_devices(summary: &str) -> Vec<String> {
+    let mut devices = Vec::new();
+    let mut fields: Vec<(String, String)> = Vec::new();
+    let mut flush = |fields: &mut Vec<(String, String)>| {
+        let get = |k: &str| fields.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+        if let Some(name) = get("deviceName") {
+            let driver = get("driverInfo").filter(|v| !v.is_empty()).or(get("driverName")).unwrap_or("?");
+            let kind = match get("deviceType").unwrap_or("") {
+                "PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU" => "integrated",
+                "PHYSICAL_DEVICE_TYPE_DISCRETE_GPU" => "discrete",
+                "PHYSICAL_DEVICE_TYPE_VIRTUAL_GPU" => "virtual",
+                "PHYSICAL_DEVICE_TYPE_CPU" => "software",
+                _ => "other",
+            };
+            let driver = match get("driverName").filter(|n| !driver.contains(n)) {
+                Some(n) if !n.is_empty() => format!("{n} {driver}"),
+                _ => driver.to_string(),
+            };
+            devices.push(format!("{name} ({driver}; Vulkan {}; {kind})", get("apiVersion").unwrap_or("?")));
+        }
+        fields.clear();
+    };
+    let mut in_devices = false;
+    for line in summary.lines() {
+        let t = line.trim();
+        if t.starts_with("Devices:") {
+            in_devices = true;
+        } else if in_devices && t.starts_with("GPU") && t.ends_with(':') {
+            flush(&mut fields);
+        } else if in_devices && let Some((k, v)) = t.split_once('=') {
+            fields.push((k.trim().to_string(), v.trim().to_string()));
+        }
+    }
+    flush(&mut fields);
+    devices
+}
+
+/// The GPUs the system names where there is no vulkaninfo: lspci's display controllers, system_profiler's on macOS,
+/// Windows' video controllers.
+fn other_gpus() -> Option<Vec<String>> {
+    let found: Vec<String> = if cfg!(target_os = "macos") {
+        let o = Command::new("system_profiler").arg("SPDisplaysDataType").output().ok()?;
+        String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("Chipset Model:").map(|v| v.trim().to_string()))
+            .collect()
+    } else if cfg!(windows) {
+        let o = Command::new("powershell")
+            .args(["-NoProfile", "-Command", "Get-CimInstance Win32_VideoController | ForEach-Object { \"$($_.Name) (driver $($_.DriverVersion))\" }"])
+            .output()
+            .ok()?;
+        String::from_utf8_lossy(&o.stdout).lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect()
+    } else {
+        let o = Command::new("lspci").output().ok()?;
+        String::from_utf8_lossy(&o.stdout)
+            .lines()
+            .filter(|l| l.contains("VGA") || l.contains("3D controller") || l.contains("Display controller"))
+            .map(|l| l.split_once(": ").map_or(l, |(_, v)| v).to_string())
+            .collect()
+    };
+    (!found.is_empty()).then_some(found)
+}
+
+/// The app's KompozR (its core's version: kompoz-platform's in its graph, `+` where they differ) and the KompozR
+/// libraries it links for this machine.
+fn app_kompozr(app: &AppCrate) -> Result<(String, String), String> {
+    let manifest = app.manifest.clone().unwrap_or_else(|| app.dir.join("Cargo.toml"));
+    let host = crate::licenses::host_target();
+    let linked = crate::linked::linked(&app.workspace, Some(&manifest), &app.package, &host)?;
+    let mut cores: Vec<String> = linked
+        .crates
+        .iter()
+        .filter(|c| c.name == "kompoz-platform" || c.name == "kompoz-runtime")
+        .map(|c| c.version.clone())
+        .collect();
+    cores.sort();
+    cores.dedup();
+    let libraries: Vec<&str> = linked.libraries().into_iter().filter(|l| *l != "core").collect();
+    let libraries = if libraries.is_empty() { "(none: the core only)".to_string() } else { libraries.join(", ") };
+    Ok((cores.join(" + "), libraries))
+}
+
+/// The app's own start-up report: its program run headless with `KOMPOZ_INFO=1` and a script that quits; its
+/// `kompoz: info:` lines.
+fn app_info(app: &AppCrate) -> Result<Vec<String>, String> {
     let mut build = app.cargo("build");
     build.arg("--message-format=json-render-diagnostics").stdout(std::process::Stdio::piped());
     let program = crate::web::artifact(build, "doctor: the app's build")?;
@@ -782,12 +965,12 @@ fn app_info(app: &AppCrate) -> Result<String, String> {
         .output()
         .map_err(|e| format!("{}: {e}", program.display()))?;
     let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    let block: Vec<&str> = text.lines().filter(|l| l.starts_with("kompoz")).collect();
-    Ok(if block.is_empty() {
-        "(the app printed no KOMPOZ_INFO block: its KompozR is older than the report)\n".into()
-    } else {
-        block.join("\n") + "\n"
-    })
+    Ok(info_lines(&text))
+}
+
+/// The `KOMPOZ_INFO` block's lines in an app's output (its other log lines left out).
+fn info_lines(text: &str) -> Vec<String> {
+    text.lines().filter_map(|l| l.strip_prefix("kompoz: info: ")).map(String::from).collect()
 }
 
 pub fn run(cwd: &Path, args: &[&str]) -> Result<(), String> {
@@ -833,9 +1016,15 @@ pub fn run(cwd: &Path, args: &[&str]) -> Result<(), String> {
         return run_plan(&plan, yes);
     }
     if sys {
-        print!("{}", sysinfo());
-        if run_app && let Some(app) = &app {
-            print!("{}", app_info(app)?);
+        let mut info = sysinfo(app.as_ref());
+        if run_app {
+            let app = app.as_ref().ok_or("--run: in an app's folder, or with -p / --manifest-path")?;
+            info.app_info = Some(app_info(app)?);
+        }
+        if as_json {
+            println!("{}", info.to_json());
+        } else {
+            print!("{}", info.to_text());
         }
         return Ok(());
     }
@@ -889,7 +1078,44 @@ mod tests {
 
     #[test]
     fn sysinfo_names_the_system() {
-        let s = sysinfo();
+        let s = sysinfo(None).to_text();
         assert!(s.contains("system") && s.contains(std::env::consts::ARCH) && s.contains("rustc"), "{s}");
+        assert!(!s.contains("app's KompozR") && !s.contains("the app's own report"), "{s}");
+    }
+
+    #[test]
+    fn sysinfo_reads_vulkaninfo_devices_with_their_drivers() {
+        let summary = "VULKANINFO\n==========\nVulkan Instance Version: 1.4.363\n\nDevices:\n========\nGPU0:\n\
+                       \tapiVersion         = 1.4.363\n\tdriverVersion      = 26.3.1\n\
+                       \tdeviceType         = PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU\n\
+                       \tdeviceName         = Intel(R) Graphics (RPL-P)\n\
+                       \tdriverName         = Intel open-source Mesa driver\n\tdriverInfo         = Mesa 26.3.1\n\
+                       GPU1:\n\tapiVersion         = 1.4.357\n\tdeviceType         = PHYSICAL_DEVICE_TYPE_DISCRETE_GPU\n\
+                       \tdeviceName         = NVIDIA GeForce RTX 4060 Laptop GPU\n\tdriverName         = NVIDIA\n\
+                       \tdriverInfo         = 620.85.02\n";
+        assert_eq!(
+            vulkan_summary_devices(summary),
+            [
+                "Intel(R) Graphics (RPL-P) (Intel open-source Mesa driver Mesa 26.3.1; Vulkan 1.4.363; integrated)",
+                "NVIDIA GeForce RTX 4060 Laptop GPU (NVIDIA 620.85.02; Vulkan 1.4.357; discrete)",
+            ]
+        );
+        assert!(vulkan_summary_devices("no devices").is_empty());
+    }
+
+    #[test]
+    fn sysinfo_keeps_the_apps_info_block_only() {
+        let out = "kompoz: renderer: KompozR on vulkan\nkompoz: info: KompozR 0.3.0 on linux x86_64\n\
+                   kompoz: info: GPU: vulkan on Intel\nsomething else\n";
+        assert_eq!(info_lines(out), ["KompozR 0.3.0 on linux x86_64", "GPU: vulkan on Intel"]);
+        let info = SysInfo {
+            facts: vec![("gpu".into(), "A \"b\"".into()), ("gpu".into(), "C".into())],
+            app_info: Some(info_lines(out)),
+        };
+        assert_eq!(
+            info.to_json(),
+            r#"{"facts":[{"name":"gpu","value":"A \"b\""},{"name":"gpu","value":"C"}],"app_info":["KompozR 0.3.0 on linux x86_64","GPU: vulkan on Intel"]}"#
+        );
+        assert!(info.to_text().contains("gpu             A \"b\"\ngpu             C\n"), "{}", info.to_text());
     }
 }
