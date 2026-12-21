@@ -28,7 +28,10 @@ runs this tool.
   - reports the Android modules and permissions
   - fetches the prebuilt parts, after a yes
 - `kompoz doctor`: reports the toolchain, the app's compatibility, `--sysinfo` (and `--run` for the app's own
-  report), and `--install <part>` / `--update` (each runs only after a yes).
+  report), and `--install <part>` / `--update` (each runs only after a yes). `--sysinfo` names each GPU with its
+  driver and Vulkan version, the media engines the system has (GStreamer, libmpv), the CPU and memory on Windows and
+  macOS too, and in an app's folder the app's version, its KompozR and the KompozR libraries it links; `--run` keeps
+  only the app's `KOMPOZ_INFO` lines; `--json` gives the block as JSON.
 - Compatibility follows KompozR's own scheme (stage 20), read by KompozR's reader (`kompoz-api-index`'s `compat`
   module, a Git dependency until KompozR is on crates.io):
   - `[package.metadata.kompoz]`'s `part` (core, library, tool) and `core`

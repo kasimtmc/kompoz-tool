@@ -15,7 +15,7 @@ pub const USAGE: &str = "usage: kompoz <command> …
   package linux|windows|macos|android|web …       the app made into what is shipped
   windows-dist [<package>] …                      the app laid out as a folder for Windows
   licenses [--json] [--out <dir>] …               the licenses of what the app ships
-  doctor [--json] [--sysinfo] [--install <part>]  the toolchain, and whether the app's packages go together
+  doctor [--json] [--sysinfo [--run]] …          the toolchain, and whether the app's packages go together
   packages list|install|remove|update …           the prebuilt non-Rust parts
 
   (each command's own usage: kompoz <command> --help)";

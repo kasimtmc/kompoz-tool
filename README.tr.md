@@ -93,7 +93,9 @@ crates.io'dan gelmesi fark etmez.
 
   Uygulamanın klasöründe çalıştırılırsa uygulamanın KompozR paketlerinin birbiriyle uyumlu olup olmadığını da
   denetler. `--install` ve `--update` çalıştıracakları komutları gösterir ve yalnızca onay alınca (ya da `--yes`
-  ile) çalıştırır. `--sysinfo`, bir hata raporunun istediği bilgileri yazdırır.
+  ile) çalıştırır. `--sysinfo`, bir hata raporunun istediği bilgileri yazdırır: sistem, işlemci, bellek, her GPU
+  ve sürücüsü, ekran, medya motorları, araç takımı; uygulamanın klasöründe onun KompozR'ı ve kütüphaneleri
+  (`--run`: uygulamanın kendi `KOMPOZ_INFO` raporu da; `--json`).
 - **`kompoz packages list | install | remove | update | archive`**: Hazır paket deposunu ve yerel deposunu yönetir.
 
 ## Uyumluluk bilgisi
