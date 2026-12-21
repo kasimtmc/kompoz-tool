@@ -21,13 +21,17 @@
 //!     the app's state kept in the tab's sessionStorage across the reload, as the web platform keeps it across any;
 //!     with `--threads` (as `web serve --threads`) the threaded decoding module built beside it at each build and
 //!     the page cross-origin isolated
-//! kompoz dev android (-p <package> | --manifest-path <Cargo.toml>) [--serial <device>] [--polling]
-//!     the app's APK (its own Gradle project, android/ beside its manifest, as `kompoz new --android` makes it;
-//!     else one the tool makes for it in its target directory, android.rs; for the device's ABI) built
-//!     and installed, then at each change of the Rust its library alone rebuilt (cargo-ndk), pushed into the debuggable
-//!     app's files (KompozActivity loads it there first) and the activity restarted through a process death (HOME,
-//!     `am kill`, started again: Android's saved state restores it, as after any process death); a change of the
-//!     Gradle project's own files (its Kotlin, manifest, resources) builds and installs the APK again
+//! kompoz dev android (-p <package> | --manifest-path <Cargo.toml>) [--serial <device>] [--gradle | --no-gradle]
+//!         [--bridges <dir>] [--polling]
+//!     the app's APK (from its own Android project, android/ beside its manifest, as `kompoz new --android` makes it;
+//!     else one the tool makes for it in its target directory, android.rs; for the device's ABI; a debug build)
+//!     built and installed — without Gradle or a JDK where `kompoz package android` would build it so (KompozR's
+//!     prebuilt bridges, aapt2, the tool's own dex, zip and signature), else with Gradle; `--gradle` / `--no-gradle`
+//!     choose, as package's do —, then at each change of the Rust its library alone rebuilt (cargo-ndk), pushed into
+//!     the debuggable app's files (KompozActivity loads it there first) and the activity restarted through a process
+//!     death (HOME, `am kill`, started again: Android's saved state restores it, as after any process death); a
+//!     change of the Android project's own files (its Kotlin, manifest, resources) or of a KompozR module's builds
+//!     and installs the APK again (the way chosen again: a module's sources changed need Gradle)
 //! ```
 //!
 //! What is watched: the directories of the app's workspace's packages and of every package its graph has from a path
@@ -49,7 +53,7 @@ use watch::{Debounced, watcher};
 
 const USAGE: &str = "usage: kompoz dev [desktop|web|android] [-p <package> | --manifest-path <Cargo.toml>] \
                      [--bin <name>] [--release] [--headless] [--port <n>] [--threads] [--serial <device>] \
-                     [--polling] [-- <app's args>…]";
+                     [--gradle | --no-gradle] [--bridges <dir>] [--polling] [-- <app's args>…]";
 
 /// How long changes must stop coming before a rebuild.
 const QUIET: Duration = Duration::from_millis(300);
@@ -69,6 +73,10 @@ pub struct Options {
     /// (the web's) The threaded decoding module beside the app, the page cross-origin isolated.
     pub threads: bool,
     pub serial: Option<String>,
+    /// (Android's) Gradle or not (none: as `kompoz package android` chooses).
+    pub gradle: Option<bool>,
+    /// (Android's) The prebuilt bridges' folder.
+    pub bridges: Option<PathBuf>,
     pub app_args: Vec<String>,
 }
 
@@ -93,6 +101,9 @@ impl Options {
                     o.port = v.parse().map_err(|_| format!("dev: --port {v}: not a port"))?;
                 }
                 "--serial" => o.serial = Some(value()?),
+                "--gradle" if o.target == "android" => o.gradle = Some(true),
+                "--no-gradle" if o.target == "android" => o.gradle = Some(false),
+                "--bridges" if o.target == "android" => o.bridges = Some(PathBuf::from(value()?)),
                 "--" => {
                     o.app_args = it.by_ref().map(str::to_string).collect();
                 }
@@ -493,6 +504,12 @@ mod tests {
         let o = o.unwrap();
         assert_eq!(o.manifest, Some(PathBuf::from("../my-app/Cargo.toml")));
         assert_eq!((o.target.as_str(), o.package, o.serial.as_deref()), ("android", None, Some("emulator-5554")));
+        // (Android's way: as package chooses unless asked)
+        assert_eq!((o.gradle, o.bridges), (None, None));
+        let o = Options::parse(&["android", "-p", "showcase", "--no-gradle", "--bridges", "/b"]).unwrap();
+        assert_eq!((o.gradle, o.bridges.as_deref()), (Some(false), Some(Path::new("/b"))));
+        assert_eq!(Options::parse(&["android", "--gradle"]).unwrap().gradle, Some(true));
+        assert!(Options::parse(&["web", "--gradle"]).is_err());
         assert!(Options::parse(&["--manifest-path"]).is_err());
     }
 
@@ -507,6 +524,8 @@ mod tests {
             workspace: PathBuf::from("/a/my-app"),
             target_dir: PathBuf::from("/a/my-app/target"),
             id: Some("com.example.my_app".into()),
+            name: None,
+            version: "0.1.0".into(),
         };
         let o = Options::parse(&["web", "--manifest-path", "/a/my-app/Cargo.toml"]).unwrap();
         let web = web_app(&app, &o);

@@ -54,6 +54,13 @@ runs this tool.
   build, `--keystore` / `--key-alias` its key (PKCS12 with PBES2, JKS; passwords in `KOMPOZ_KEYSTORE_PASSWORD`,
   `KOMPOZ_KEY_PASSWORD`). The debug key is made by the tool where there is none. SHA-1, SHA-256, HMAC, PBKDF2,
   AES-CBC, big integers, RSA and DER are the tool's own (no new dependency).
+- `kompoz dev android` builds its APK the same way, without Gradle or a JDK by default (`--gradle` / `--no-gradle`,
+  `--bridges` as package's): the library by cargo-ndk, the debug APK (debuggable, the debug key, the device's ABI)
+  by the tool; a change of the Rust still pushes the library alone. The way is chosen again at each install, and
+  without `--no-gradle` an app whose bridges don't fit falls back to Gradle and says why, for example when the app
+  has Kotlin of its own or a KompozR module's Android sources changed. `kompoz package android` falls back the same
+  way where before it stopped on bridges of another KompozR. `dev android`'s Gradle build is given the app's
+  label and version as package's is.
 - `kompoz dev` watches KompozR's crates too where the app has KompozR from a path (every path package of the
   app's graph, not only its workspace's): a change of the framework rebuilds the app. `kompoz dev web` puts every
   file of the page again at each build (the module, the framework's JavaScript and page, the libraries' modules

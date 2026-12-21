@@ -1,16 +1,25 @@
-//! `kompoz dev android`: hot restart on a device or an emulator. The app is its own Gradle project's — android/
+//! `kompoz dev android`: hot restart on a device or an emulator. The app is its own Android project's — android/
 //! beside its manifest, as `kompoz new --android` makes it —, else one the tool makes for it in its target directory
 //! (android.rs); its id its `[package.metadata.kompoz]` id (a KompozR checkout's examples': `dev.kompozr.<crate>`);
-//! a debug build for the device's ABI. A change of the Rust (or of the Kotlin syntax's `.kt` files, which are its
-//! sources) rebuilds the library alone with cargo-ndk, as the Gradle build does, and pushes it into the app's own
-//! files (`run-as`: a debuggable app's), where KompozActivity loads it before the APK's; then the app goes through
-//! a process death — HOME (its state saved: `onSaveInstanceState`), `am kill`, started again — and comes back with
-//! the state it saved, as after any process death. A change of a Gradle project's own files (its Kotlin, its
-//! manifest, its resources: a directory named `android` with a Gradle build in it) builds and installs the APK again
-//! instead (an install ends the app: its state starts afresh).
+//! a debug build for the device's ABI. The APK is built as `kompoz package android` builds it
+//! (android/gradle_free.rs's `way`): without Gradle or a JDK where the app's own Kotlin is only activities extending
+//! KompozActivity and KompozR's prebuilt bridges are there and of its KompozR — the library built by cargo-ndk, the
+//! APK by the tool (aapt2, its own dex, zip and signature with the debug key, debuggable) —, else with Gradle
+//! (`assembleDebug`, offline); `--gradle` / `--no-gradle` choose. A change of the Rust (or of the Kotlin syntax's
+//! `.kt` files, which are its sources) rebuilds the library alone with cargo-ndk, as both builds do, and pushes it
+//! into the app's own files (`run-as`: a debuggable app's), where KompozActivity loads it before the APK's; then
+//! the app goes through a process death — HOME (its state saved: `onSaveInstanceState`), `am kill`, started again —
+//! and comes back with the state it saved, as after any process death. A change of an Android project's own files
+//! (the app's Kotlin, its manifest, its resources, or a KompozR module's: a directory named `android` with a Gradle
+//! build in it) builds and installs the APK again instead, the way chosen again (a module's sources changed aren't
+//! the bridges': Gradle builds them) — an install ends the app: its state starts afresh.
 
 use super::{Options, said, start_watching};
+use crate::android::bridges::{self, Bridges};
+use crate::android::gradle_free::{self, Way};
+use crate::android::keystore::{self, Signer};
 use crate::android::{MIN_SDK, NDK, sdk};
+use crate::linked::AndroidModule;
 use crate::project::AppCrate;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -19,15 +28,18 @@ use std::time::{Duration, Instant};
 /// Where a library is pushed before the app copies it into its files.
 const PUSHED: &str = "/data/local/tmp/kompozr-dev";
 
-/// The app of `package` as Gradle names it.
+/// The app of `package` as its Android build names it.
 #[derive(Debug, PartialEq)]
 pub(crate) struct AndroidApp {
     pub package: String,
     pub id: String,
     pub activity: String,
+    /// Its label (its `[package.metadata.kompoz]` name, else its package's, capitalized: `kompoz package`'s).
+    pub label: String,
+    pub version: String,
     /// Its library's file name (`lib<package>.so`, `-` as `_`: as cargo-ndk builds it and the APK holds it).
     pub library: String,
-    /// The Gradle project building it.
+    /// The Android (Gradle) project it is built from.
     pub project: PathBuf,
 }
 
@@ -48,12 +60,14 @@ impl AndroidApp {
                 ));
             }
         };
-        let title = crate::new::title_of(&app.package);
-        let (project, _) = crate::android::project_for(app, &title, &id)?;
+        let label = app.name.clone().unwrap_or_else(|| crate::package::app::capitalized(&app.package));
+        let (project, _) = crate::android::project_for(app, &label, &id)?;
         Ok(AndroidApp {
             activity: format!("{id}/{id}.MainActivity"),
             id,
             package: app.package.clone(),
+            label,
+            version: app.version.clone(),
             library: format!("lib{}.so", app.package.replace('-', "_")),
             project,
         })
@@ -67,7 +81,8 @@ pub(crate) enum Rebuild {
     Install,
 }
 
-/// What `paths` changing needs (a Gradle project's file: the APK; else the library).
+/// What `paths` changing needs (an Android project's file, the app's or a KompozR module's: the APK; else the
+/// library).
 pub(crate) fn rebuild_for(paths: &[PathBuf]) -> Rebuild {
     let gradle = |p: &Path| {
         p.ancestors().any(|a| {
@@ -124,23 +139,88 @@ impl Adb<'_> {
     }
 }
 
-/// The APK built for `abi` and installed (`-r`: the app's data kept); the library pushed before removed (the
-/// APK's is newer).
-fn install(adb: &Adb, app: &AndroidApp, abi: &str) -> Result<(), String> {
-    let project = &app.project;
-    let gradlew = project.join(if cfg!(windows) { "gradlew.bat" } else { "gradlew" });
-    println!("dev: building the APK ({abi}) in {}…", project.display());
-    let mut gradle = Command::new(&gradlew);
-    gradle.current_dir(project).args(["--offline", "--no-daemon", "assembleDebug"]);
-    let status =
-        gradle.arg(format!("-Pkompozr.abis={abi}")).status().map_err(|e| format!("{}: {e}", gradlew.display()))?;
-    if !status.success() {
-        return Err(format!("gradle: {status}"));
-    }
-    let apk = project.join("app/build/outputs/apk/debug/app-debug.apk");
+/// The APK built for `abi` (built_apk) and installed (`-r`: the app's data kept); the library pushed before
+/// removed (the APK's is newer).
+fn install(adb: &Adb, app_crate: &AppCrate, app: &AndroidApp, abi: &str, how: &How) -> Result<(), String> {
+    let apk = built_apk(app_crate, app, abi, how)?;
     adb.run(&["install", "-r", &apk.to_string_lossy()])?;
     let _ = adb.run_as(app, "rm -rf files/kompoz-dev");
     adb.run(&["shell", "am", "start", "-W", "-n", &app.activity])
+}
+
+/// How the APK is built: `--gradle` / `--no-gradle`, the bridges' folder (bridges.rs's `find`), the app's KompozR
+/// Android modules.
+pub(crate) struct How {
+    pub gradle: Option<bool>,
+    pub bridges: Option<PathBuf>,
+    pub modules: Vec<AndroidModule>,
+}
+
+/// The debug APK for `abi`, built the way `kompoz package android` would (gradle_free.rs's `way`, chosen at each
+/// build): its path.
+pub(crate) fn built_apk(app_crate: &AppCrate, app: &AndroidApp, abi: &str, how: &How) -> Result<PathBuf, String> {
+    match gradle_free::way(how.gradle, &app.project, how.bridges.as_deref(), &how.modules, "dev")? {
+        Way::Gradle => with_gradle(app, abi),
+        Way::WithoutGradle(bridges) => {
+            let library = build_library(app_crate, app, abi)?;
+            without_gradle(app_crate, app, abi, &library, &how.modules, bridges, keystore::debug_signer()?)
+        }
+    }
+}
+
+/// Gradle's debug APK (`assembleDebug`, offline), the app's label and version given as `kompoz package` gives them.
+fn with_gradle(app: &AndroidApp, abi: &str) -> Result<PathBuf, String> {
+    let project = &app.project;
+    let gradlew = project.join(if cfg!(windows) { "gradlew.bat" } else { "gradlew" });
+    println!("dev: building the APK ({abi}) with Gradle in {}…", project.display());
+    let mut gradle = Command::new(&gradlew);
+    gradle.current_dir(project).args(["--offline", "--no-daemon", "assembleDebug"]);
+    gradle.arg(format!("-Pkompozr.abis={abi}"));
+    gradle.arg(format!("-Pkompozr.label={}", app.label)).arg(format!("-Pkompozr.versionName={}", app.version));
+    let status = gradle.status().map_err(|e| format!("{}: {e}", gradlew.display()))?;
+    if !status.success() {
+        return Err(format!("gradle: {status}"));
+    }
+    Ok(project.join("app/build/outputs/apk/debug/app-debug.apk"))
+}
+
+/// The debug APK without Gradle (gradle_free.rs: the bridges, aapt2, the tool's dex, zip and signature), `library`
+/// its library for `abi`; written as `<target>/kompoz/android-dev/<package>/<package>-debug.apk` (that folder the
+/// build's own, apart from `kompoz package`'s).
+fn without_gradle(
+    app_crate: &AppCrate,
+    app: &AndroidApp,
+    abi: &str,
+    library: &Path,
+    modules: &[AndroidModule],
+    bridges: Bridges,
+    signer: Signer,
+) -> Result<PathBuf, String> {
+    println!(
+        "dev: building the APK ({abi}) without Gradle, KompozR's Android bridges {} ({})…",
+        bridges.kompozr,
+        bridges.dir.display()
+    );
+    let work = app_crate.target_dir.join("kompoz/android-dev").join(&app.package);
+    let input = gradle_free::Input {
+        project: app.project.clone(),
+        id: app.id.clone(),
+        label: app.label.clone(),
+        version_name: app.version.clone(),
+        library: app.package.replace('-', "_"),
+        modules: modules.iter().map(|m| m.krate.clone()).collect(),
+        libraries: vec![(abi.to_string(), library.to_path_buf())],
+        bridges,
+        work: work.clone(),
+        debuggable: true,
+        signer,
+        signer_name: crate::android::sign::jar_signature_name(keystore::DEBUG_ALIAS),
+        bundle: false,
+    };
+    let output = gradle_free::build(&input)?;
+    let apk = work.join(format!("{}-debug.apk", app.package));
+    std::fs::write(&apk, &output.apk).map_err(|e| format!("{}: {e}", apk.display()))?;
+    Ok(apk)
 }
 
 /// cargo-ndk's build of the library for `abi` (the Gradle build's way: the `android` profile), in the app crate's
@@ -158,15 +238,22 @@ pub(crate) fn library_command(app_crate: &AppCrate, abi: &str) -> Command {
     command
 }
 
-/// The library built by cargo-ndk for `abi`; its path (in the app crate's target directory).
+/// Where cargo-ndk's build of the library for `abi` is (library_command's: in the app crate's target directory).
+pub(crate) fn library_file(app_crate: &AppCrate, abi: &str) -> Result<PathBuf, String> {
+    let triple = abi_triple(abi).ok_or(format!("no Rust target for the ABI {abi}"))?;
+    let library = format!("lib{}.so", app_crate.package.replace('-', "_"));
+    Ok(app_crate.target_dir.join(triple).join("android").join(library))
+}
+
+/// The library built by cargo-ndk for `abi`; its path (library_file).
 fn build_library(app_crate: &AppCrate, app: &AndroidApp, abi: &str) -> Result<PathBuf, String> {
-    let triple = abi_triple(abi).ok_or(format!("dev: no Rust target for the ABI {abi}"))?;
+    let file = library_file(app_crate, abi).map_err(|e| format!("dev: {e}"))?;
     println!("dev: building {} ({abi})…", app.library);
     let status = library_command(app_crate, abi).status().map_err(|e| format!("cargo ndk: {e}"))?;
     if !status.success() {
         return Err("the build failed".into());
     }
-    Ok(app_crate.target_dir.join(triple).join("android").join(&app.library))
+    Ok(file)
 }
 
 /// The library pushed into the app's files and the app brought back through a process death.
@@ -196,23 +283,25 @@ pub(super) fn session(app_crate: &AppCrate, o: &Options) -> Result<(), String> {
     if abi_triple(&abi).is_none() {
         return Err(format!("dev: the device's ABI {abi:?} has no Rust target"));
     }
-    // (the Gradle project, and the Android modules of the KompozR crates the app links: their Kotlin)
-    let linked = crate::linked::linked(
+    // (the Android project, and the Android modules of the KompozR crates the app links: their Kotlin)
+    let modules = crate::linked::linked(
         &app_crate.workspace,
         app_crate.manifest.as_deref(),
         &app_crate.package,
         crate::linked::ANDROID_TARGET,
-    )?;
+    )?
+    .android_modules();
     let mut watched = vec![app.project.clone()];
-    watched.extend(linked.android_modules().into_iter().map(|m| m.dir));
+    watched.extend(modules.iter().map(|m| m.dir.clone()));
+    let how = How { gradle: o.gradle, bridges: bridges::find(o.bridges.as_deref()), modules };
     let changes = start_watching(app_crate, o, &watched)?;
     let mut installed = false;
     let mut pending = Some(Rebuild::Install);
     loop {
         if let Some(rebuild) = pending.take() {
             let done = match rebuild {
-                Rebuild::Install => install(&adb, &app, &abi).map(|()| installed = true),
-                Rebuild::Library if !installed => install(&adb, &app, &abi).map(|()| installed = true),
+                Rebuild::Install => install(&adb, app_crate, &app, &abi, &how).map(|()| installed = true),
+                Rebuild::Library if !installed => install(&adb, app_crate, &app, &abi, &how).map(|()| installed = true),
                 Rebuild::Library => {
                     build_library(app_crate, &app, &abi).and_then(|library| push_and_restart(&adb, &app, &library))
                 }
@@ -286,6 +375,103 @@ mod tests {
         assert!(settings.contains(&format!("File(\"{manifest}\")")), "{settings}");
         assert_eq!(hosted.activity, "com.example.no_android/com.example.no_android.MainActivity");
         std::fs::remove_dir_all(&place).unwrap();
+    }
+
+    /// The dev loop's APK without Gradle: an app with no Kotlin of its own (its Android project the one made for
+    /// it, its gradlew taken away: Gradle can't run) and KompozR's bridges (KOMPOZ_ANDROID_BRIDGES, else
+    /// kompoz-phone/bridges beside the tool's checkout) is built the way package builds it — signed (v2, v3),
+    /// aligned, debuggable, its library for the ABI in it. (A stand-in library: the NDK's libc++_shared.so; skipped
+    /// where the bridges, the SDK's aapt2 and platform or the NDK aren't here.)
+    #[test]
+    fn the_dev_apk_is_built_without_gradle() {
+        let beside = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../kompoz-phone/bridges");
+        let Some(found) = bridges::find(None).or(Some(beside)).filter(|b| b.join(bridges::INDEX).is_file()) else {
+            return;
+        };
+        let (Ok(aapt2), Some(ndk)) = (gradle_free::aapt2(), crate::android::ndk()) else { return };
+        let stand_in =
+            ndk.join("toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/x86_64-linux-android/libc++_shared.so");
+        if gradle_free::android_jar(36).is_err() || !stand_in.is_file() {
+            return;
+        }
+        let place = std::env::temp_dir().join(format!("kompoz-dev-apk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&place);
+        std::fs::create_dir_all(place.join("my-app")).unwrap();
+        let app_crate = AppCrate {
+            package: "my-app".into(),
+            manifest: None,
+            dir: place.join("my-app"),
+            workspace: place.join("my-app"),
+            target_dir: place.join("target"),
+            id: Some("com.example.my_app".into()),
+            name: Some("My App".into()),
+            version: "0.2.0".into(),
+        };
+        let app = AndroidApp::of_crate(&app_crate).unwrap();
+        assert_eq!(app.project, place.join("target/kompoz/android/my-app/android"));
+        std::fs::remove_file(app.project.join("gradlew")).unwrap();
+        let read = Bridges::read(&found).unwrap();
+        let platform = read.modules.iter().find(|m| m.krate == "kompoz-platform").unwrap();
+        // (KompozR without its sources in the graph: the bridges' version alone checked)
+        let modules = vec![AndroidModule {
+            krate: "kompoz-platform".into(),
+            project: ":kompoz".into(),
+            version: platform.version.clone(),
+            dir: place.join("no-sources"),
+        }];
+        let Way::WithoutGradle(chosen) = gradle_free::way(None, &app.project, Some(&found), &modules, "dev").unwrap()
+        else {
+            panic!("with Gradle");
+        };
+        let store = place.join("debug.keystore");
+        keystore::make_debug_keystore(&store).unwrap();
+        let signer =
+            keystore::load(&store, keystore::DEBUG_PASSWORD, Some(keystore::DEBUG_ALIAS), keystore::DEBUG_PASSWORD)
+                .unwrap();
+        let apk = without_gradle(&app_crate, &app, "x86_64", &stand_in, &modules, chosen, signer).unwrap();
+        assert_eq!(apk, place.join("target/kompoz/android-dev/my-app/my-app-debug.apk"));
+        let bytes = std::fs::read(&apk).unwrap();
+        crate::android::sign::verify_apk(&bytes).unwrap();
+        let names = crate::jar::Jar::open(&apk).unwrap().all_names();
+        for name in ["AndroidManifest.xml", "classes.dex", "resources.arsc", "lib/x86_64/libmy_app.so"] {
+            assert!(names.iter().any(|n| n == name), "{name}: {names:?}");
+        }
+        let badging = Command::new(&aapt2).args(["dump", "badging"]).arg(&apk).output().unwrap();
+        let badging = String::from_utf8_lossy(&badging.stdout);
+        assert!(badging.contains("package: name='com.example.my_app'"), "{badging}");
+        assert!(badging.contains("versionName='0.2.0'"), "{badging}");
+        assert!(badging.contains("application-label:'My App'"), "{badging}");
+        assert!(badging.contains("application-debuggable"), "{badging}");
+        if let Some(tools) = crate::android::newest_build_tools(&sdk().join("build-tools")) {
+            let aligned = Command::new(tools.join("zipalign")).args(["-c", "-P", "16", "4"]).arg(&apk).status();
+            assert!(aligned.unwrap().success(), "zipalign -c");
+        }
+        std::fs::remove_dir_all(&place).unwrap();
+    }
+
+    /// By hand, the dev loop's whole build step on a real app (`KOMPOZ_DEV_ANDROID_APP=<its Cargo.toml>`, the
+    /// bridges where `find` finds them; `cargo test -- --ignored a_real_app_s_dev_apk`): its library built by
+    /// cargo-ndk for x86_64 and its APK without Gradle (`--no-gradle`: an error where it can't be), nothing
+    /// installed.
+    #[test]
+    #[ignore]
+    fn a_real_app_s_dev_apk() {
+        let manifest = PathBuf::from(std::env::var_os("KOMPOZ_DEV_ANDROID_APP").expect("KOMPOZ_DEV_ANDROID_APP"));
+        let app_crate = AppCrate::find(None, Some(&manifest), Path::new(".")).unwrap();
+        let app = AndroidApp::of_crate(&app_crate).unwrap();
+        let modules = crate::linked::linked(
+            &app_crate.workspace,
+            app_crate.manifest.as_deref(),
+            &app_crate.package,
+            crate::linked::ANDROID_TARGET,
+        )
+        .unwrap()
+        .android_modules();
+        println!("modules: {:?}", modules.iter().map(|m| &m.krate).collect::<Vec<_>>());
+        let how = How { gradle: Some(false), bridges: bridges::find(None), modules };
+        let apk = built_apk(&app_crate, &app, "x86_64", &how).unwrap();
+        crate::android::sign::verify_apk(&std::fs::read(&apk).unwrap()).unwrap();
+        println!("{}", apk.display());
     }
 
     #[test]
