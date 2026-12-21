@@ -40,4 +40,14 @@ runs this tool.
   - index format 1, gzipped-tar archives with SHA-256 checks
   - a per-user store
   - install from a URL or a folder; list, remove, update, archive
+- `kompoz package android` without Gradle or a JDK, where the app has no Kotlin or Java of its own and KompozR's
+  prebuilt Android bridges are there (`--bridges`, `KOMPOZ_ANDROID_BRIDGES`, the package store's
+  `kompozr-android-bridges`); `--gradle` / `--no-gradle` choose. The bridges' versions and sources hashes checked
+  against the app's KompozR. aapt2 compiles and links the resources; the tool writes the R classes of every module
+  and library package and the app's activities as dex itself, merges the manifests (`tools:node`, placeholders),
+  writes the APK (aligned: 4 bytes for dex and resources, 16 KiB for native libraries) and signs it (APK signature
+  v2 and v3, RSA SHA-256). `--bundle` adds the app bundle (JAR-signed), with Gradle too; `--release` a release
+  build, `--keystore` / `--key-alias` its key (PKCS12 with PBES2, JKS; passwords in `KOMPOZ_KEYSTORE_PASSWORD`,
+  `KOMPOZ_KEY_PASSWORD`). The debug key is made by the tool where there is none. SHA-1, SHA-256, HMAC, PBKDF2,
+  AES-CBC, big integers, RSA and DER are the tool's own (no new dependency).
 - `kompoz-tool-core`: all of the above as a Rust API, for editor plugins and developer tools.

@@ -2,6 +2,18 @@
 //! built in: its own (`android/` beside its manifest, what `kompoz new --android` writes), else one the tool makes for
 //! it from the same template in its target directory (`<target>/kompoz/android/<package>/`), regenerated each time.
 
+pub mod bigint;
+pub mod bridges;
+pub mod crypto;
+pub mod der;
+pub mod dex;
+pub mod gradle_free;
+pub mod keystore;
+pub mod manifest;
+pub mod rsa;
+pub mod sign;
+pub mod zip;
+
 use crate::project::AppCrate;
 use std::path::{Path, PathBuf};
 

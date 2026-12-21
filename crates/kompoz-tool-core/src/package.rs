@@ -17,9 +17,15 @@
 //!     licenses) as a .zip (windows.rs)
 //! kompoz package macos   [common] [--no-dmg]
 //!     a .app bundle signed ad hoc, as a .zip and a .dmg; on macOS (macos.rs)
-//! kompoz package android [common] [--abi <abi>]… [--online]
-//!     the debug-signed APK, arm64-v8a and x86_64 (the app's own android/ Gradle project, else the showcase's
-//!     hosting the crate's library; Gradle offline unless --online) (android.rs)
+//! kompoz package android [common] [--abi <abi>]… [--gradle | --no-gradle] [--bridges <dir>] [--bundle]
+//!                             [--release] [--keystore <file> [--key-alias <alias>]] [--online]
+//!     the APK, arm64-v8a and x86_64, signed with the debug key (or the key store's: its passwords from
+//!     KOMPOZ_KEYSTORE_PASSWORD and KOMPOZ_KEY_PASSWORD), debuggable unless --release; with --bundle the app bundle
+//!     (.aab) too. Without Gradle where the app can be (no Kotlin/Java of its own but empty activities) and
+//!     KompozR's prebuilt Android bridges are there (--bridges, KOMPOZ_ANDROID_BRIDGES, the package store's):
+//!     aapt2 and the tool's own dex, zip and signature (android/gradle_free.rs); else (or with --gradle) by the
+//!     app's own android/ Gradle project, or the showcase's hosting the crate's library, Gradle offline unless
+//!     --online (android.rs)
 //! kompoz package web     [common] [--firefox | --webkit]
 //!     the static page (index.html, its JavaScript, the module) as a .zip, served as it is by any server (web.rs)
 //!
@@ -55,7 +61,8 @@ const USAGE: &str = "usage: kompoz package linux|windows|macos|android|web [--pa
                      [--check] | linux: [--no-appimage] [--no-flatpak | --flatpak] [--no-deb | --deb] [--no-rpm | \
                      --rpm] [--no-aur | --aur] | windows: [--lavapipe <dir>] \
                      [--vulkan-loader <dll>] [--no-software-driver] [--mpv <dll or dir> | --no-mpv] | macos: [--no-dmg] | android: [--abi <abi>]… \
-                     [--online] | web: [--firefox | --webkit]";
+                     [--gradle | --no-gradle] [--bridges <dir>] [--bundle] [--release] [--keystore <file> \
+                     [--key-alias <alias>]] [--online] | web: [--firefox | --webkit]";
 
 /// Whether the Flatpak is built.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -95,6 +102,17 @@ pub struct Options {
     pub windows: Vec<String>,
     pub abis: Vec<String>,
     pub online: bool,
+    /// Android: Gradle or not (none: without where the app can be built so and the bridges are there).
+    pub gradle: Option<bool>,
+    /// Android: the prebuilt bridges' folder.
+    pub bridges: Option<PathBuf>,
+    /// Android: the app bundle too.
+    pub bundle: bool,
+    /// Android: a release build (not debuggable).
+    pub release: bool,
+    /// Android: the key store and the key's alias (none: the debug key).
+    pub keystore: Option<PathBuf>,
+    pub key_alias: Option<String>,
     /// The browser the web page is checked in.
     pub browser: crate::browser::Browser,
 }
@@ -122,6 +140,12 @@ pub fn parse_options(args: &[&str]) -> Result<Options, String> {
         windows: Vec::new(),
         abis: Vec::new(),
         online: false,
+        gradle: None,
+        bridges: None,
+        bundle: false,
+        release: false,
+        keystore: None,
+        key_alias: None,
         browser: crate::browser::Browser::Chrome,
     };
     let mut it = rest.iter();
@@ -153,6 +177,13 @@ pub fn parse_options(args: &[&str]) -> Result<Options, String> {
             "--no-software-driver" | "--no-mpv" if o.platform == "windows" => o.windows.push(arg.to_string()),
             "--abi" if o.platform == "android" => o.abis.push(value()?),
             "--online" if o.platform == "android" => o.online = true,
+            "--gradle" if o.platform == "android" => o.gradle = Some(true),
+            "--no-gradle" if o.platform == "android" => o.gradle = Some(false),
+            "--bridges" if o.platform == "android" => o.bridges = Some(PathBuf::from(value()?)),
+            "--bundle" if o.platform == "android" => o.bundle = true,
+            "--release" if o.platform == "android" => o.release = true,
+            "--keystore" if o.platform == "android" => o.keystore = Some(PathBuf::from(value()?)),
+            "--key-alias" if o.platform == "android" => o.key_alias = Some(value()?),
             "--firefox" if o.platform == "web" => o.browser = crate::browser::Browser::Firefox,
             "--webkit" if o.platform == "web" => o.browser = crate::browser::Browser::WebKit,
             other => return Err(format!("{other}?\n{USAGE}")),
