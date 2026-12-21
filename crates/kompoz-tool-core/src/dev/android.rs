@@ -81,7 +81,7 @@ pub(crate) fn rebuild_for(paths: &[PathBuf]) -> Rebuild {
 }
 
 /// The device's ABI and its Rust target.
-fn abi_triple(abi: &str) -> Option<&'static str> {
+pub(crate) fn abi_triple(abi: &str) -> Option<&'static str> {
     Some(match abi {
         "arm64-v8a" => "aarch64-linux-android",
         "x86_64" => "x86_64-linux-android",
@@ -145,7 +145,7 @@ fn install(adb: &Adb, app: &AndroidApp, abi: &str) -> Result<(), String> {
 
 /// cargo-ndk's build of the library for `abi` (the Gradle build's way: the `android` profile), in the app crate's
 /// workspace (its manifest given where it has one).
-fn library_command(app_crate: &AppCrate, abi: &str) -> Command {
+pub(crate) fn library_command(app_crate: &AppCrate, abi: &str) -> Command {
     let mut command = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
     command
         .current_dir(&app_crate.workspace)

@@ -30,7 +30,7 @@
 //!
 //! What is watched: the app's workspace's packages' directories (`cargo metadata`), without their build output; the Gradle project too for Android. `--polling`: the files looked at twice a second instead of the system's events.
 
-mod android;
+pub(crate) mod android;
 pub(crate) mod watch;
 
 use crate::project::AppCrate;

@@ -42,6 +42,8 @@ pub(crate) const GRADLE_LIST: &str = "build/kompozr-modules.txt";
 pub(crate) struct LinkedCrate {
     /// Its package's name (`kompoz-media`).
     pub name: String,
+    /// Its version (`0.3.0`).
+    pub version: String,
     /// Its folder (its manifest's).
     pub dir: PathBuf,
     /// The KompozR library it is part of (the umbrella's table; `core` for the core's crates), if it is one's.
@@ -58,6 +60,8 @@ pub(crate) struct AndroidModule {
     pub krate: String,
     /// Its Gradle project's path (`:kompoz`, `:kompoz-camera`).
     pub project: String,
+    /// Its crate's version.
+    pub version: String,
     /// Its folder (`<crate>/android`).
     pub dir: PathBuf,
 }
@@ -85,7 +89,12 @@ impl Linked {
             .crates
             .iter()
             .filter(|c| c.name.starts_with(ANDROID_PREFIX) && c.dir.join("android/build.gradle.kts").is_file())
-            .map(|c| AndroidModule { krate: c.name.clone(), project: project_of(&c.name), dir: c.dir.join("android") })
+            .map(|c| AndroidModule {
+                krate: c.name.clone(),
+                project: project_of(&c.name),
+                version: c.version.clone(),
+                dir: c.dir.join("android"),
+            })
             .collect();
         modules.sort_by(|a, b| a.project.cmp(&b.project));
         modules
@@ -162,6 +171,7 @@ pub(crate) fn linked_of(metadata: &Json, tree: &str, table: &crate::libraries::T
         let web = p.get("metadata").get("kompoz").get("web");
         crates.push(LinkedCrate {
             name: name.to_string(),
+            version: version.to_string(),
             dir: dir.to_path_buf(),
             library: table
                 .library_of(&name.replace('-', "_"))
@@ -198,8 +208,14 @@ pub(crate) fn available_android_modules(root: &Path, manifest: Option<&Path>) ->
         .filter_map(|p| {
             let name = p.get("name").as_str()?;
             let dir = Path::new(p.get("manifest_path").as_str()?).parent()?;
-            (name.starts_with(ANDROID_PREFIX) && dir.join("android/build.gradle.kts").is_file())
-                .then(|| AndroidModule { krate: name.to_string(), project: project_of(name), dir: dir.join("android") })
+            (name.starts_with(ANDROID_PREFIX) && dir.join("android/build.gradle.kts").is_file()).then(|| {
+                AndroidModule {
+                    krate: name.to_string(),
+                    project: project_of(name),
+                    version: p.get("version").as_str().unwrap_or_default().to_string(),
+                    dir: dir.join("android"),
+                }
+            })
         })
         .collect();
     modules.sort_by(|a, b| a.project.cmp(&b.project));
