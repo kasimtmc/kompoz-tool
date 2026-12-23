@@ -8,12 +8,14 @@
    "summary": "GStreamer's core: libgstreamer, -base, -controller, -net, the core elements and tracers, the plugin scanner, gst-launch and gst-inspect",
    "license": "LGPL-2.1-or-later",
    "libraries": [
-    "media"
+    "media",
+    "webview"
    ],
    "depends": [],
    "targets": [
     "x86_64-unknown-linux-gnu",
-    "aarch64-unknown-linux-gnu"
+    "aarch64-unknown-linux-gnu",
+    "armv7-unknown-linux-gnueabihf"
    ]
   },
   {
@@ -21,17 +23,19 @@
    "version": "1.28.10",
    "revision": 1,
    "recipe": "gstreamer.sh",
-   "summary": "gst-plugins-base: its libraries (app, audio, video, pbutils, allocators, tag, rtp, rtsp, …) and the plugins KompozR's playbin3 pipeline uses (playback, app, audioconvert, audioresample, videoconvertscale, typefind, volume, ogg, alsa, …)",
+   "summary": "gst-plugins-base: its libraries (app, audio, video, pbutils, allocators, tag, rtp, rtsp, gl, …) and the plugins KompozR's playbin3 pipeline uses (playback, app, audioconvert, audioresample, videoconvertscale, typefind, volume, ogg, alsa, …), Opus, Vorbis and Theora's decoders, OpenGL (EGL)",
    "license": "LGPL-2.1-or-later",
    "libraries": [
-    "media"
+    "media",
+    "webview"
    ],
    "depends": [
     "gstreamer-core"
    ],
    "targets": [
     "x86_64-unknown-linux-gnu",
-    "aarch64-unknown-linux-gnu"
+    "aarch64-unknown-linux-gnu",
+    "armv7-unknown-linux-gnueabihf"
    ]
   },
   {
@@ -39,10 +43,11 @@
    "version": "1.28.10",
    "revision": 1,
    "recipe": "gstreamer.sh",
-   "summary": "gst-plugins-good: demuxers (MP4, Matroska/WebM, AVI, FLV, HLS/DASH/Smooth Streaming), parsers, scaletempo, videoflip, autodetect, PulseAudio, souphttpsrc, RTP/RTSP",
+   "summary": "gst-plugins-good: demuxers (MP4, Matroska/WebM, AVI, FLV, HLS/DASH/Smooth Streaming), parsers, scaletempo, videoflip, autodetect, PulseAudio, souphttpsrc (with libsoup 3), RTP/RTSP, VP8/VP9 (libvpx)",
    "license": "LGPL-2.1-or-later",
    "libraries": [
-    "media"
+    "media",
+    "webview"
    ],
    "depends": [
     "gstreamer-core",
@@ -50,7 +55,48 @@
    ],
    "targets": [
     "x86_64-unknown-linux-gnu",
-    "aarch64-unknown-linux-gnu"
+    "aarch64-unknown-linux-gnu",
+    "armv7-unknown-linux-gnueabihf"
+   ]
+  },
+  {
+   "name": "gstreamer-bad",
+   "version": "1.28.10",
+   "revision": 1,
+   "recipe": "gstreamer.sh",
+   "summary": "gst-plugins-bad: its libraries (mpegts, codecparsers, play, …), the video parsers, the MPEG-TS demuxer, dav1d (AV1), opusparse and VA-API's decoders",
+   "license": "LGPL-2.1-or-later",
+   "libraries": [
+    "webview"
+   ],
+   "depends": [
+    "gstreamer-core",
+    "gstreamer-base"
+   ],
+   "targets": [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "armv7-unknown-linux-gnueabihf"
+   ]
+  },
+  {
+   "name": "gstreamer-libav",
+   "version": "1.28.10",
+   "revision": 1,
+   "recipe": "gstreamer.sh",
+   "summary": "gst-libav over FFmpeg's decoders of H.264, H.265, AAC, MP3 and AC-3 (FFmpeg 8.1.4 built LGPL, shared)",
+   "license": "LGPL-2.1-or-later",
+   "libraries": [
+    "webview"
+   ],
+   "depends": [
+    "gstreamer-core",
+    "gstreamer-base"
+   ],
+   "targets": [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "armv7-unknown-linux-gnueabihf"
    ]
   },
   {
@@ -58,12 +104,18 @@
    "version": "2.54.5",
    "revision": 1,
    "recipe": "wpewebkit.sh",
-   "summary": "WPE WebKit with its WPE Platform API (no libwpe, no media), relocatable, with the libraries it needs that a desktop may not have (libsoup 3, ICU, …)",
+   "summary": "WPE WebKit with its WPE Platform API (no libwpe), relocatable, with media through GStreamer's packages (<video>, <audio>, Web Audio, MSE) and the libraries it needs that a desktop may not have (ICU, libxslt, WOFF2, …)",
    "license": "LGPL-2.1-or-later AND BSD-2-Clause",
    "libraries": [
     "webview"
    ],
-   "depends": [],
+   "depends": [
+    "gstreamer-core",
+    "gstreamer-base",
+    "gstreamer-good",
+    "gstreamer-bad",
+    "gstreamer-libav"
+   ],
    "targets": [
     "x86_64-unknown-linux-gnu",
     "aarch64-unknown-linux-gnu",

@@ -444,14 +444,16 @@ pub fn install(
         }
         let q = json::quote;
         let record = format!(
-            "{{\"name\":{},\"version\":{},\"revision\":{},\"target\":{},\"license\":{},\"sha256\":{},\"from\":{}}}\n",
+            "{{\"name\":{},\"version\":{},\"revision\":{},\"target\":{},\"license\":{},\"sha256\":{},\"from\":{},\
+             \"depends\":[{}]}}\n",
             q(&p.name),
             q(&p.version),
             p.revision,
             q(target),
             q(&p.license),
             q(&archive.sha256),
-            q(&repository.describe())
+            q(&repository.describe()),
+            p.depends.iter().map(|d| q(d)).collect::<Vec<_>>().join(",")
         );
         std::fs::write(partial.join(INSTALLED_FILE), record).map_err(|e| format!("{}: {e}", partial.display()))?;
         let old = store.join(target).join(format!(".{}.old", p.name));

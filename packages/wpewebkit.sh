@@ -4,9 +4,11 @@
 # float). Built as KompozR uses it:
 #   - the WPE Platform API only (ENABLE_WPE_LEGACY_API=OFF): no libwpe, no WPEBackend-fdo; the headless platform
 #     kept (DRM and Wayland platforms off: KompozR brings its own display);
-#   - no media (ENABLE_VIDEO, WEB_AUDIO, MEDIA_STREAM, MEDIA_SOURCE, ENCRYPTED_MEDIA, WEB_RTC off: no GStreamer
-#     inside the WebView), no bubblewrap sandbox (its helper programs aren't in a relocatable package), no speech,
-#     spell checking, gamepads, WebXR, WebDriver, documentation or introspection;
+#   - media through this repository's GStreamer packages (gstreamer.sh: core, base, good, bad, libav, which it
+#     depends on): <video> and <audio>, Web Audio, Media Source Extensions; GStreamer's GL off (frames on the CPU,
+#     as KompozR's display draws); no camera or microphone (MEDIA_STREAM), WebRTC, encrypted media, WebCodecs or
+#     media recorder; no bubblewrap sandbox (its helper programs aren't in a relocatable package), no speech, spell
+#     checking, gamepads, WebXR, WebDriver, documentation or introspection;
 #   - relocatable (wpewebkit-relocatable.py): the library finds its helper processes and injected bundle beside
 #     itself.
 # LGPL-2.1-or-later and BSD-2-Clause (WebKit), with the libraries it needs that a desktop may not have (libsoup 3,
@@ -15,6 +17,8 @@
 # Built in debian:bookworm (glibc 2.36, GCC 12.2: WebKit's minimum): natively for the runner's architecture, or
 # cross-compiled for ARMv7 on x86-64 against a sysroot: Debian 12 armhf with the libraries' development packages,
 # installed in an emulated armhf container first (`wpewebkit.sh sysroot <target>`, which tars it as sysroot.tar).
+# GStreamer from gstreamer.sh's run for the same target: its whole prefix as gst-dev.tar (headers, pkg-config files)
+# and its packages in gst-stage/<target>/ (WPE's libraries reach theirs by RUNPATH; they aren't carried again).
 #   wpewebkit.sh [sysroot] <target triple>
 . "$(dirname "$0")/lib.sh"
 
@@ -51,13 +55,18 @@ if [ -n "$CROSS" ]; then
     mkdir -p "$SYSROOT"
     tar -C "$SYSROOT" -xf "$PWD/sysroot.tar"
     ln -sfn usr/lib "$SYSROOT/lib"
+    tar -C "$SYSROOT" -xf "$PWD/gst-dev.tar"
     # (links to absolute paths pointed into the sysroot; Debian's cross compiler finds the C++ headers and runtime
     # in the sysroot's multiarch folders, where libstdc++-12-dev put them)
     find "$SYSROOT" -type l -lname '/*' | while read -r l; do ln -sfn "$SYSROOT$(readlink "$l")" "$l"; done
 else
     apt-get update
     apt-get install -y --no-install-recommends build-essential "${DEPS[@]}"
+    tar -C / -xf "$PWD/gst-dev.tar"
 fi
+# (GStreamer's prefix: what WebKit finds by pkg-config first; libsoup 3 and libxml2 are its builds too)
+GST=${SYSROOT:-}/opt/gst
+export LDFLAGS="-Wl,-rpath-link=$GST/lib"
 apt-get install -y --no-install-recommends cmake ninja-build gperf ruby perl libjson-pp-perl python3 pkg-config \
     unifdef curl ca-certificates xz-utils patchelf file binutils binutils-multiarch
 
@@ -86,8 +95,10 @@ set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)
 set(PKG_CONFIG_EXECUTABLE /usr/bin/pkg-config)
 EOF
     export PKG_CONFIG_SYSROOT_DIR=$SYSROOT
-    export PKG_CONFIG_LIBDIR=$SYSROOT/usr/lib/$CROSS/pkgconfig:$SYSROOT/usr/share/pkgconfig
+    export PKG_CONFIG_LIBDIR=$SYSROOT/opt/gst/lib/pkgconfig:$SYSROOT/usr/lib/$CROSS/pkgconfig:$SYSROOT/usr/share/pkgconfig
     cross=(-DCMAKE_TOOLCHAIN_FILE="$WORK/toolchain.cmake")
+else
+    export PKG_CONFIG_PATH=/opt/gst/lib/pkgconfig
 fi
 
 cmake -S "$S" -B "$WORK/build" -G Ninja "${cross[@]}" -DPORT=WPE -DCMAKE_BUILD_TYPE=Release \
@@ -95,8 +106,10 @@ cmake -S "$S" -B "$WORK/build" -G Ninja "${cross[@]}" -DPORT=WPE -DCMAKE_BUILD_T
     -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON \
     -DENABLE_WPE_LEGACY_API=OFF -DENABLE_WPE_PLATFORM=ON -DENABLE_WPE_PLATFORM_HEADLESS=ON \
     -DENABLE_WPE_PLATFORM_DRM=OFF -DENABLE_WPE_PLATFORM_WAYLAND=OFF -DENABLE_WPE_QT_API=OFF \
-    -DUSE_GSTREAMER=OFF -DENABLE_WEB_CODECS=OFF -DENABLE_VIDEO=OFF -DENABLE_WEB_AUDIO=OFF -DENABLE_MEDIA_STREAM=OFF -DENABLE_MEDIA_SOURCE=OFF \
-    -DENABLE_ENCRYPTED_MEDIA=OFF -DENABLE_WEB_RTC=OFF -DENABLE_WEBXR=OFF -DENABLE_GAMEPAD=OFF \
+    -DUSE_GSTREAMER=ON -DUSE_GSTREAMER_GL=OFF -DUSE_GSTREAMER_TRANSCODER=OFF -DUSE_GSTREAMER_WEBRTC=OFF \
+    -DENABLE_VIDEO=ON -DENABLE_WEB_AUDIO=ON -DENABLE_MEDIA_SOURCE=ON -DENABLE_MEDIA_STREAM=OFF \
+    -DENABLE_MEDIA_RECORDER=OFF -DENABLE_WEB_CODECS=OFF -DENABLE_ENCRYPTED_MEDIA=OFF -DENABLE_THUNDER=OFF \
+    -DENABLE_WEB_RTC=OFF -DENABLE_WEBXR=OFF -DENABLE_GAMEPAD=OFF \
     -DENABLE_BUBBLEWRAP_SANDBOX=OFF -DENABLE_SPEECH_SYNTHESIS=OFF -DUSE_FLITE=OFF -DENABLE_SPELLCHECK=OFF \
     -DENABLE_WEBDRIVER=OFF -DENABLE_MINIBROWSER=OFF -DENABLE_DOCUMENTATION=OFF -DENABLE_INTROSPECTION=OFF \
     -DENABLE_JOURNALD_LOG=OFF -DUSE_ATK=OFF -DUSE_LIBBACKTRACE=OFF -DUSE_LIBHYPHEN=OFF -DUSE_JPEGXL=OFF \
@@ -119,6 +132,10 @@ find "$S/Source/ThirdParty" -maxdepth 2 \( -iname 'LICENSE*' -o -iname 'COPYING*
 done
 
 TRIPLET=${CROSS:-$(gcc -dumpmachine)}
+GSTS=(gstreamer-core gstreamer-base gstreamer-good gstreamer-bad gstreamer-libav)
+for g in "${GSTS[@]}"; do cp -a "$PWD/gst-stage/$TARGET/$g" "$OUT/$TARGET/"; done
 python3 "$HERE/bundle.py" --store "$OUT/$TARGET" --name wpewebkit --root "${SYSROOT:-/}" --search "/usr/lib/$TRIPLET" \
-    --search "/lib/$TRIPLET" --search /usr/lib --strip "${CROSS:+$CROSS-}strip" --readelf readelf
+    --search "/lib/$TRIPLET" --search /usr/lib --strip "${CROSS:+$CROSS-}strip" --readelf readelf \
+    $(printf -- '--depends %s ' "${GSTS[@]}")
+for g in "${GSTS[@]}"; do rm -rf "${OUT:?}/$TARGET/$g"; done
 du -sh "$pkg"

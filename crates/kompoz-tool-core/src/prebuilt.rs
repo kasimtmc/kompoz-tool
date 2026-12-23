@@ -36,15 +36,31 @@ pub(crate) fn packages_in(
             names.extend(repository::needed_by(library, target));
         }
     }
+    // (with the packages they depend on, as their installed records say)
     let (mut found, mut missing) = (Vec::new(), Vec::new());
-    for name in names {
+    let mut todo: Vec<String> = names.into_iter().rev().collect();
+    let mut seen = BTreeSet::new();
+    while let Some(name) = todo.pop() {
+        if !seen.insert(name.clone()) {
+            continue;
+        }
         let dir = store.join(target).join(&name);
-        if dir.join(INSTALLED_FILE).is_file() {
-            found.push((name, dir));
-        } else {
-            missing.push(name);
+        match std::fs::read_to_string(dir.join(INSTALLED_FILE)) {
+            Ok(text) => {
+                if let Ok(record) = crate::json::parse(&text) {
+                    for d in record.get("depends").as_array() {
+                        if let Some(d) = d.as_str() {
+                            todo.push(d.to_string());
+                        }
+                    }
+                }
+                found.push((name, dir));
+            }
+            Err(_) => missing.push(name),
         }
     }
+    found.sort();
+    missing.sort();
     (found, missing)
 }
 
@@ -155,6 +171,14 @@ mod tests {
         assert_eq!(missing, ["gstreamer-good"]);
         // (libmpv is installed, but the app hasn't the mpv library; nothing of it for Windows' target here)
         assert!(packages_in(&root, &libraries, "x86_64-pc-windows-gnu").0.is_empty());
+        // The packages a package depends on (its installed record's), with it.
+        fake_store(&root, target, &["gstreamer-libav"]);
+        std::fs::write(root.join(target).join("wpewebkit").join(INSTALLED_FILE), "{\"depends\":[\"gstreamer-libav\"]}")
+            .unwrap();
+        let (found, missing) = packages_in(&root, &["webview"].into(), target);
+        let names: Vec<&str> = found.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["gstreamer-libav", "wpewebkit"]);
+        assert!(missing.is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
 

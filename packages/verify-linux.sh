@@ -17,6 +17,17 @@ export KOMPOZ_PACKAGES_HOME=$STORE XDG_CACHE_HOME=$STORE/cache
 "$KOMPOZ" packages list --target "$TARGET"
 S=$STORE/$TARGET
 WORK=$(mktemp -d)
+# (GStreamer's packages found as an app finds them: package/linux.rs's launcher, prebuilt.rs)
+GST_PLUGIN_SYSTEM_PATH_1_0=
+LD_LIBRARY_PATH=
+for p in "$S"/gstreamer-*; do
+    [ -d "$p" ] || continue
+    GST_PLUGIN_SYSTEM_PATH_1_0+="${GST_PLUGIN_SYSTEM_PATH_1_0:+:}$p/lib/gstreamer-1.0"
+    LD_LIBRARY_PATH+="${LD_LIBRARY_PATH:+:}$p/lib"
+done
+export GST_PLUGIN_SYSTEM_PATH_1_0 LD_LIBRARY_PATH
+export GST_PLUGIN_SCANNER_1_0="$S/gstreamer-core/libexec/gstreamer-1.0/gst-plugin-scanner"
+export GST_REGISTRY_1_0=$WORK/registry.bin
 
 for name in "$@"; do
     echo "== $name"
@@ -30,10 +41,6 @@ for name in "$@"; do
     done
     case "$name" in
         gstreamer-good)
-            export GST_PLUGIN_SYSTEM_PATH_1_0="$S/gstreamer-core/lib/gstreamer-1.0:$S/gstreamer-base/lib/gstreamer-1.0:$S/gstreamer-good/lib/gstreamer-1.0"
-            export GST_PLUGIN_SCANNER_1_0="$S/gstreamer-core/libexec/gstreamer-1.0/gst-plugin-scanner"
-            export GST_REGISTRY_1_0=$WORK/registry.bin
-            export LD_LIBRARY_PATH="$S/gstreamer-core/lib:$S/gstreamer-base/lib:$S/gstreamer-good/lib"
             "$S/gstreamer-core/bin/gst-inspect-1.0" | tail -n 1
             for e in playbin3 appsink audioconvert scaletempo videoflip qtdemux matroskademux hlsdemux2 dashdemux2 \
                 souphttpsrc autoaudiosink pulsesink; do
@@ -50,9 +57,15 @@ for name in "$@"; do
             python3 -c "import wave,sys; w=wave.open(sys.argv[1],'wb'); w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000); w.writeframes(bytes(48000*4)); w.close()" "$WORK/t.wav"
             "$WORK/mpv-check" "$S/libmpv/lib/libmpv.so.2" "$WORK/t.wav"
             ;;
+        gstreamer-libav)
+            for e in avdec_h264 avdec_h265 avdec_aac h264parse tsdemux dav1ddec vp9dec opusdec; do
+                "$S/gstreamer-core/bin/gst-inspect-1.0" --exists "$e" || { echo "::error::$e isn't there"; exit 1; }
+            done
+            echo "GStreamer: the web's decoders are there"
+            ;;
         wpewebkit)
             gcc -o "$WORK/wpe-check" "$HERE/checks/wpe-check.c" $(pkg-config --cflags --libs gobject-2.0) -ldl
-            timeout 300 "$WORK/wpe-check" "$S/wpewebkit/lib/libWPEWebKit-2.0.so.1"
+            timeout 300 "$WORK/wpe-check" "$S/wpewebkit/lib/libWPEWebKit-2.0.so.1" media
             ;;
     esac
 done

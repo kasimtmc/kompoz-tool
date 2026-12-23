@@ -30,7 +30,8 @@ jobs:
           path: target/release/kompoz
           retention-days: 7
 
-  # Linux packages, built in debian:bookworm (glibc 2.36) on the architecture's own runner.
+  # Linux packages, built in debian:bookworm (glibc 2.36) on the architecture's own runner (ARMv7's GStreamer in an
+  # emulated armhf container: it has no runner of its own).
   linux:
     strategy:
       fail-fast: false
@@ -38,22 +39,33 @@ jobs:
         include:
           - { recipe: gstreamer, target: x86_64-unknown-linux-gnu, runner: ubuntu-24.04 }
           - { recipe: gstreamer, target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm }
+          - { recipe: gstreamer, target: armv7-unknown-linux-gnueabihf, runner: ubuntu-24.04, platform: linux/arm/v7 }
           - { recipe: libmpv-linux, target: x86_64-unknown-linux-gnu, runner: ubuntu-24.04 }
           - { recipe: libmpv-linux, target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm }
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 120
+    timeout-minutes: 355
     env:
       BUILD: ${{ !contains(github.event.head_commit.message, '[only') || contains(github.event.head_commit.message, matrix.recipe) }}
     steps:
       - if: ${{ env.BUILD == 'true' }}
         uses: actions/checkout@v4
+      - if: ${{ env.BUILD == 'true' && matrix.platform }}
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm
       - if: ${{ env.BUILD == 'true' }}
         name: ${{ matrix.recipe }} for ${{ matrix.target }}
         run: |
-          docker run --rm -v "$PWD:/w" -w /w -e OUT=/w/out debian:bookworm \
-            bash packages/${{ matrix.recipe }}.sh ${{ matrix.target }}
+          docker run --rm ${{ matrix.platform && format('--platform {0}', matrix.platform) || '' }} -v "$PWD:/w" -w /w -e OUT=/w/out \
+            -e GST_DEV=/w/gst-dev.tar debian:bookworm bash packages/${{ matrix.recipe }}.sh ${{ matrix.target }}
       - if: ${{ env.BUILD == 'true' }}
         run: sudo tar -C out -cf stage-${{ matrix.recipe }}-${{ matrix.target }}.tar .
+      - if: ${{ env.BUILD == 'true' && matrix.recipe == 'gstreamer' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: gst-dev-${{ matrix.target }}
+          path: gst-dev.tar
+          retention-days: 7
       - if: ${{ env.BUILD == 'true' }}
         uses: actions/upload-artifact@v4
         with:
@@ -61,8 +73,10 @@ jobs:
           path: stage-${{ matrix.recipe }}-${{ matrix.target }}.tar
           retention-days: 7
 
-  # WPE WebKit: natively on x86-64 and AArch64, cross-compiled for ARMv7 on x86-64.
+  # WPE WebKit: natively on x86-64 and AArch64, cross-compiled for ARMv7 on x86-64; with the same run's GStreamer.
   wpewebkit:
+    needs: [linux]
+    if: ${{ !cancelled() }}
     strategy:
       fail-fast: false
       matrix:
@@ -82,6 +96,20 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
           df -h /
+      - if: ${{ env.BUILD == 'true' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: gst-dev-${{ matrix.target }}
+      - if: ${{ env.BUILD == 'true' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: stage-gstreamer-${{ matrix.target }}
+      - if: ${{ env.BUILD == 'true' }}
+        name: GStreamer's packages
+        run: |
+          mkdir gst-stage
+          tar -C gst-stage -xf stage-gstreamer-${{ matrix.target }}.tar
+          ls gst-stage/* gst-dev.tar
       - if: ${{ env.BUILD == 'true' && startsWith(matrix.target, 'armv7') }}
         uses: docker/setup-qemu-action@v3
         with:
