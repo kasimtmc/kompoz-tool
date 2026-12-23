@@ -33,7 +33,7 @@ MESON=1.9.1
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y --no-install-recommends build-essential ninja-build pkg-config python3 python3-venv flex bison \
-    curl ca-certificates xz-utils patchelf file binutils \
+    curl ca-certificates xz-utils patchelf file binutils git \
     libglib2.0-dev libpulse-dev libasound2-dev libogg-dev libbz2-dev libnghttp2-dev libpsl-dev libsqlite3-dev \
     libbrotli-dev \
     libgcrypt20-dev libdrm-dev zlib1g-dev
