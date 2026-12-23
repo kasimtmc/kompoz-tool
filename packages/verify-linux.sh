@@ -58,7 +58,7 @@ for name in "$@"; do
             "$WORK/mpv-check" "$S/libmpv/lib/libmpv.so.2" "$WORK/t.wav"
             ;;
         gstreamer-libav)
-            for e in avdec_h264 avdec_h265 avdec_aac h264parse tsdemux dav1ddec vp9dec opusdec; do
+            for e in avdec_h264 avdec_h265 avdec_aac h264parse tsdemux av1dec vp9dec opusdec; do
                 "$S/gstreamer-core/bin/gst-inspect-1.0" --exists "$e" || { echo "::error::$e isn't there"; exit 1; }
             done
             echo "GStreamer: the web's decoders are there"

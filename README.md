@@ -97,7 +97,7 @@ Some libraries need non-Rust parts a platform doesn't provide. They are built on
 
 - GStreamer is shared libraries, nothing GPL (no -ugly, no x264). The media library needs core, base and good
   (KompozR decodes AV1, VP9, VP8, Theora, Opus, Vorbis, FLAC and MP3 itself). `gstreamer-bad` has the parsers, the
-  MPEG-TS demuxer, dav1d and VA-API's decoders; `gstreamer-libav` has FFmpeg's decoders of H.264, H.265, AAC, MP3
+  MPEG-TS demuxer, libaom's AV1 decoder and VA-API's decoders; `gstreamer-libav` has FFmpeg's decoders of H.264, H.265, AAC, MP3
   and AC-3 (FFmpeg built LGPL, decoders only).
 - WPE WebKit is built for the WPE Platform API that KompozR's WebView uses (no libwpe, no WPEBackend-fdo), with
   media through the GStreamer packages (`<video>`, `<audio>`, Web Audio, Media Source Extensions; it depends on all

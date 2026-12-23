@@ -142,7 +142,7 @@ GitHub'ın makinelerinde [`.github/workflows/packages.yml`](.github/workflows/pa
 
 - GStreamer paylaşılan kütüphanelerdir; GPL olan hiçbir şey yoktur (-ugly yok, x264 yok). `media` kütüphanesi core,
   base ve good'a ihtiyaç duyar (AV1, VP9, VP8, Theora, Opus, Vorbis, FLAC ve MP3'ü KompozR kendisi çözer).
-  `gstreamer-bad` ayrıştırıcıları, MPEG-TS ayırıcısını, dav1d'yi ve VA-API çözücülerini; `gstreamer-libav`
+  `gstreamer-bad` ayrıştırıcıları, MPEG-TS ayırıcısını, libaom'un AV1 çözücüsünü ve VA-API çözücülerini; `gstreamer-libav`
   FFmpeg'in H.264, H.265, AAC, MP3 ve AC-3 çözücülerini içerir (FFmpeg LGPL olarak, yalnızca çözücülerle derlenir).
 - WPE WebKit, KompozR'ın WebView'unun kullandığı WPE Platform API'si için (libwpe ve WPEBackend-fdo olmadan),
   ortam desteği GStreamer paketleri üzerinden olacak biçimde derlenir (`<video>`, `<audio>`, Web Audio, Media Source

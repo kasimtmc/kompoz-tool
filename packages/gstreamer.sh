@@ -10,7 +10,7 @@
 #                    parsers, audiofx (scaletempo), videofilter (videoflip), autodetect, pulse, soup (with libsoup 3),
 #                    rtp/rtsp, vpx (VP8/VP9)
 #   gstreamer-bad    gst-plugins-bad: its libraries (mpegts, codecparsers, play, …) and the video parsers, the MPEG-TS
-#                    demuxer, dav1d (AV1), opusparse and VA-API's decoders
+#                    demuxer, opusparse, AV1 (libaom's decoder) and VA-API's decoders
 #   gstreamer-libav  gst-libav over FFmpeg's decoders of H.264, H.265, AAC, MP3, AC-3 (FFmpeg built LGPL, shared)
 # The media library needs core, base and good (KompozR decodes AV1, VP9, VP8, Theora, Opus, Vorbis, FLAC and MP3
 # itself); WPE WebKit's media (<video>, <audio>, Web Audio, MSE) all five. All LGPL-2.1-or-later, shared libraries;
@@ -46,7 +46,7 @@ apt-get update
 apt-get install -y --no-install-recommends build-essential ninja-build pkg-config python3 python3-venv flex bison \
     curl ca-certificates xz-utils patchelf file binutils git \
     libglib2.0-dev libpulse-dev libasound2-dev libogg-dev libbz2-dev libnghttp2-dev libpsl-dev libsqlite3-dev \
-    libbrotli-dev libopus-dev libvorbis-dev libtheora-dev libvpx-dev libdav1d-dev libva-dev nasm \
+    libbrotli-dev libopus-dev libvorbis-dev libtheora-dev libvpx-dev libaom-dev libva-dev nasm \
     libegl-dev libgles-dev libgl-dev libgbm-dev \
     libgcrypt20-dev libdrm-dev zlib1g-dev
 python3 -m venv /opt/venv
@@ -147,7 +147,7 @@ good_plugins=(apetag audiofx audioparsers auparse autodetect avi deinterlace deb
 build gst-plugins-good gstreamer-good -Dauto_features=disabled -Dorc=enabled -Dhls-crypto=libgcrypt \
     $(printf -- '-D%s=enabled ' "${good_plugins[@]}")
 
-bad_plugins=(videoparsers mpegtsdemux dav1d opus va codectimestamper id3tag)
+bad_plugins=(videoparsers mpegtsdemux opus va codectimestamper id3tag aom)
 build gst-plugins-bad gstreamer-bad -Dauto_features=disabled -Dorc=enabled -Dgpl=disabled \
     $(printf -- '-D%s=enabled ' "${bad_plugins[@]}")
 
@@ -196,7 +196,7 @@ export GST_PLUGIN_SCANNER_1_0="$S/gstreamer-core/libexec/gstreamer-1.0/gst-plugi
 export GST_REGISTRY_1_0=$WORK/registry.bin
 for e in playbin3 decodebin3 uridecodebin3 appsink audioconvert scaletempo videoflip videoconvert qtdemux \
     matroskademux hlsdemux2 dashdemux2 mssdemux2 souphttpsrc autoaudiosink pulsesink alsasink fakesink typefind \
-    opusdec vorbisdec theoradec vp8dec vp9dec glupload h264parse h265parse tsdemux dav1ddec opusparse \
+    opusdec vorbisdec theoradec vp8dec vp9dec glupload h264parse h265parse tsdemux av1dec opusparse \
     avdec_h264 avdec_h265 avdec_aac avdec_mp3; do
     "$S/gstreamer-core/bin/gst-inspect-1.0" --exists "$e" || { echo "::error::$e isn't there"; exit 1; }
 done

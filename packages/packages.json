@@ -64,7 +64,7 @@
    "version": "1.28.10",
    "revision": 1,
    "recipe": "gstreamer.sh",
-   "summary": "gst-plugins-bad: its libraries (mpegts, codecparsers, play, …), the video parsers, the MPEG-TS demuxer, dav1d (AV1), opusparse and VA-API's decoders",
+   "summary": "gst-plugins-bad: its libraries (mpegts, codecparsers, play, …), the video parsers, the MPEG-TS demuxer, AV1 (libaom), opusparse and VA-API's decoders",
    "license": "LGPL-2.1-or-later",
    "libraries": [
     "webview"
