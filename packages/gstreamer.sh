@@ -64,7 +64,7 @@ fetch "https://download.gnome.org/sources/libxml2/${LIBXML2%.*}/libxml2-$LIBXML2
     "$WORK/libxml2-$LIBXML2.tar.xz"
 tar -C "$WORK" -xf "$WORK/libxml2-$LIBXML2.tar.xz"
 meson setup "$WORK/libxml2-$LIBXML2/build" "$WORK/libxml2-$LIBXML2" --prefix="$PREFIX" --libdir=lib \
-    --buildtype=release -Dicu=disabled -Dlzma=disabled -Dpython=disabled -Dreadline=disabled -Dhistory=disabled
+    --buildtype=release -Dicu=disabled -Dlzma=disabled -Dpython=false -Dreadline=false -Dhistory=false
 ninja -C "$WORK/libxml2-$LIBXML2/build" install
 fetch "https://download.gnome.org/sources/libsoup/${LIBSOUP%.*}/libsoup-$LIBSOUP.tar.xz" "$LIBSOUP_SHA" \
     "$WORK/libsoup-$LIBSOUP.tar.xz"
