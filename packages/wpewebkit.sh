@@ -77,6 +77,11 @@ fetch "https://wpewebkit.org/releases/wpewebkit-$VERSION.tar.xz" "$SHA" "$WORK/w
 tar -C "$WORK" -xf "$WORK/wpewebkit.tar.xz"
 S=$WORK/wpewebkit-$VERSION
 python3 "$HERE/wpewebkit-relocatable.py" "$S"
+# (GCC 12 evaluates a static_assert in ANGLE's discarded `if constexpr` branch of a template; a run-time assertion
+# says the same)
+f=$S/Source/ThirdParty/ANGLE/src/libANGLE/ResourceMap.h
+grep -q '        static_assert(kNeedsLock);' "$f"
+sed -i 's/^        static_assert(kNeedsLock);$/        ASSERT(kNeedsLock);/' "$f"
 
 cross=()
 if [ -n "$CROSS" ]; then
