@@ -96,13 +96,15 @@ meson setup "$WORK/libsoup-$LIBSOUP/build" "$WORK/libsoup-$LIBSOUP" --prefix="$P
     -Dinstalled_tests=false -Dsysprof=disabled -Dpkcs11_tests=disabled
 ninja -C "$WORK/libsoup-$LIBSOUP/build" install
 
-# FFmpeg (LGPL-2.1-or-later, shared), its decoders and parsers of what the web plays that GStreamer's own plugins
-# don't decode (H.264, H.265, AAC, MP3, AC-3): for gst-libav. Into the prefix, carried by gstreamer-libav.
+# FFmpeg (LGPL-2.1-or-later), its decoders and parsers of what the web plays that GStreamer's own plugins don't
+# decode (H.264, H.265, AAC, MP3, AC-3): for gst-libav, linked into its plugin (static, position-independent). Not
+# shared libraries: these would have the sonames of a whole FFmpeg (libmpv's package's, the system's) and be found in
+# their place, by LD_LIBRARY_PATH, which an app's launcher sets to every package's lib/.
 fetch "https://ffmpeg.org/releases/ffmpeg-$FFMPEG.tar.xz" "$FFMPEG_SHA" "$WORK/ffmpeg.tar.xz"
 tar -C "$WORK" -xf "$WORK/ffmpeg.tar.xz"
 (
     cd "$WORK/ffmpeg-$FFMPEG"
-    ./configure --prefix="$PREFIX" --libdir="$PREFIX/lib" --enable-shared --disable-static --disable-programs \
+    ./configure --prefix="$PREFIX" --libdir="$PREFIX/lib" --disable-shared --enable-static --disable-programs \
         --disable-doc --disable-debug --enable-pic --disable-avdevice --disable-everything --disable-autodetect \
         --enable-decoder=h264,hevc,aac,aac_fixed,aac_latm,mp3,mp3float,mp2,mp2float,ac3,eac3,alac \
         --enable-parser=h264,hevc,aac,aac_latm,mpegaudio,ac3 --enable-swresample --enable-avfilter
@@ -112,6 +114,11 @@ tar -C "$WORK" -xf "$WORK/ffmpeg.tar.xz"
     fi
     make -j"$(nproc)"
     make install
+    # (what the static libraries need themselves, in their pkg-config files' Libs: meson asks for the shared ones')
+    for f in "$PREFIX"/lib/pkgconfig/libav*.pc "$PREFIX"/lib/pkgconfig/libsw*.pc; do
+        private=$(sed -n 's/^Libs.private: *//p' "$f")
+        sed -i -e "s|^Libs: \(.*\)|Libs: \1 $private|" -e '/^Libs.private:/d' "$f"
+    done
 )
 
 build() {
@@ -185,14 +192,20 @@ python3 "$HERE/bundle.py" --store "$OUT/$TARGET" --name gstreamer-good --depends
     --from-recipe "libsoup=libsoup $LIBSOUP, built by this recipe (LGPL-2.1-or-later)\tlibsoup/COPYING" "${search[@]}"
 python3 "$HERE/bundle.py" --store "$OUT/$TARGET" --name gstreamer-bad --depends gstreamer-core \
     --depends gstreamer-base "${search[@]}"
-libav_licenses=$OUT/$TARGET/gstreamer-libav/share/licenses/gstreamer-libav/ffmpeg
-mkdir -p "$libav_licenses"
-cp "$WORK/ffmpeg-$FFMPEG/COPYING.LGPLv2.1" "$WORK/ffmpeg-$FFMPEG/LICENSE.md" "$libav_licenses/"
+libav_licenses=$OUT/$TARGET/gstreamer-libav/share/licenses/gstreamer-libav
+mkdir -p "$libav_licenses/ffmpeg"
+cp "$WORK/ffmpeg-$FFMPEG/COPYING.LGPLv2.1" "$WORK/ffmpeg-$FFMPEG/LICENSE.md" "$libav_licenses/ffmpeg/"
 python3 "$HERE/bundle.py" --store "$OUT/$TARGET" --name gstreamer-libav --depends gstreamer-core \
-    --depends gstreamer-base --search "$PREFIX/lib" \
-    --from-recipe "libav=FFmpeg $FFMPEG, built by this recipe (LGPL-2.1-or-later)\tffmpeg/COPYING.LGPLv2.1" \
-    --from-recipe "libsw=FFmpeg $FFMPEG, built by this recipe (LGPL-2.1-or-later)\tffmpeg/COPYING.LGPLv2.1" \
-    "${search[@]}"
+    --depends gstreamer-base "${search[@]}"
+if [ -n "$(find "$OUT/$TARGET/gstreamer-libav/lib" -maxdepth 1 \( -name 'libav*' -o -name 'libsw*' \))" ]; then
+    echo "::error::gstreamer-libav carries FFmpeg's shared libraries: $(ls "$OUT/$TARGET/gstreamer-libav/lib")"
+    exit 1
+fi
+[ -f "$libav_licenses/THIRD-PARTY.txt" ] ||
+    printf 'Libraries gstreamer-libav carries beside its own (soname, where it comes from, its licence file):\n\n' \
+        > "$libav_licenses/THIRD-PARTY.txt"
+printf 'libgstlibav.so (linked in)\tFFmpeg %s, built by this recipe (LGPL-2.1-or-later)\tffmpeg/COPYING.LGPLv2.1\n' \
+    "$FFMPEG" >> "$libav_licenses/THIRD-PARTY.txt"
 
 # A check, run from the packages alone (the build's prefix moved away): the plugins load, a pipeline plays.
 mv "$PREFIX" "$PREFIX.built"
