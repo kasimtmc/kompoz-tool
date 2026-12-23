@@ -647,10 +647,13 @@ fn copy_with_imports(library: &Path, out: &Path, machine: u16, shipped: &mut Vec
 /// files' folder (`share/licenses/<name>/`) and its licence, where it is one.
 fn from_package(path: &Path, name: &str) -> Option<(PathBuf, String)> {
     let dir = path.ancestors().take(3).find(|d| d.join(crate::repository::INSTALLED_FILE).is_file())?;
-    let installed =
-        crate::json::parse(&std::fs::read_to_string(dir.join(crate::repository::INSTALLED_FILE)).ok()?).ok()?;
+    let read = |file: &str| crate::json::parse(&std::fs::read_to_string(dir.join(file)).ok()?).ok();
     let texts = dir.join("share").join("licenses").join(name);
-    let license = installed.get("license").as_str()?.to_string();
+    // (the archive's own word for its target first: libmpv's Windows build is LGPL-3.0-or-later alone, where the
+    // index says the license of every target's)
+    let license = [crate::repository::PACKAGE_FILE, crate::repository::INSTALLED_FILE]
+        .iter()
+        .find_map(|f| read(f).and_then(|j| j.get("license").as_str().map(String::from)))?;
     texts.is_dir().then_some((texts, license))
 }
 
@@ -868,6 +871,12 @@ mod tests {
         std::fs::write(package.join("bin/libmpv-2.dll"), "dll").unwrap();
         std::fs::write(
             package.join(crate::repository::INSTALLED_FILE),
+            r#"{"name":"libmpv","license":"LGPL-2.1-or-later AND LGPL-3.0-or-later"}"#,
+        )
+        .unwrap();
+        // (the archive's own record, its target's license, over the index's of every target)
+        std::fs::write(
+            package.join(crate::repository::PACKAGE_FILE),
             r#"{"name":"libmpv","license":"LGPL-3.0-or-later"}"#,
         )
         .unwrap();

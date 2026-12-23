@@ -443,6 +443,8 @@ pub fn install(
             }
         }
         let q = json::quote;
+        // (the archive's own license, its target's: one package's targets may differ, the index says all of theirs)
+        let license = said.get("license").as_str().filter(|l| !l.is_empty()).unwrap_or(&p.license).to_string();
         let record = format!(
             "{{\"name\":{},\"version\":{},\"revision\":{},\"target\":{},\"license\":{},\"sha256\":{},\"from\":{},\
              \"depends\":[{}]}}\n",
@@ -450,7 +452,7 @@ pub fn install(
             q(&p.version),
             p.revision,
             q(target),
-            q(&p.license),
+            q(&license),
             q(&archive.sha256),
             q(&repository.describe()),
             p.depends.iter().map(|d| q(d)).collect::<Vec<_>>().join(",")
