@@ -50,3 +50,35 @@ jobs:
             libfontconfig1 libfreetype6 libepoxy0 desktop-file-utils
           chmod +x tool/kompoz
           bash packages/e2e-linux.sh tool/kompoz repository KompozR x86_64-unknown-linux-gnu
+
+  # Windows (e2e-windows.sh): libmpv, lavapipe and the Vulkan loader from the repository through the store into
+  # `kompoz package windows`'s folder, its program run from the zip on the shipped lavapipe.
+  e2e-windows:
+    if: ${{ contains(github.event.head_commit.message, '[e2e ') }}
+    runs-on: windows-2025
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: kasimtmc/KompozR
+          path: KompozR
+      - uses: dtolnay/rust-toolchain@stable
+      - name: The packages run the push names
+        id: run
+        env:
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: echo "id=$(echo "$MESSAGE" | grep -oE '\[e2e [0-9]+\]' | grep -oE '[0-9]+')" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages-repository
+          path: repository
+          run-id: ${{ steps.run.outputs.id }}
+          github-token: ${{ github.token }}
+      - name: The tool of this push
+        run: cargo build --release -p kompoz-tool
+      - name: An app with mpv, packaged for Windows from the store
+        run: bash packages/e2e-windows.sh target/release/kompoz.exe repository KompozR x86_64-pc-windows-msvc

@@ -11,7 +11,7 @@ name: packages
 on:
   push:
     branches: [packages-recipes]
-    paths: [packages/**, .github/workflows/packages.yml]
+    paths: [packages/**, .github/workflows/packages.yml, '!packages/e2e-*.sh', '!packages/checks/e2e-app.rs']
   workflow_dispatch:
 
 permissions:
