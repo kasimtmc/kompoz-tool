@@ -85,7 +85,7 @@ Some libraries need non-Rust parts a platform doesn't provide. They are built on
 [`.github/workflows/packages.yml`](.github/workflows/packages.yml)) and published as files of this repository's
 `packages-1` release:
 
-| Package | Version | Targets | For | License |
+| Package | Version | Targets | For | Its own license |
 | --- | --- | --- | --- | --- |
 | `gstreamer-core`, `gstreamer-base`, `gstreamer-good` | 1.28.10 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `armv7-unknown-linux-gnueabihf` | `media`, `webview` | LGPL-2.1-or-later |
 | `gstreamer-bad`, `gstreamer-libav` | 1.28.10 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `armv7-unknown-linux-gnueabihf` | `webview` | LGPL-2.1-or-later |
@@ -107,7 +107,8 @@ Some libraries need non-Rust parts a platform doesn't provide. They are built on
 - lavapipe is mesa-dist-win's MSVC build, as KompozR's CI ships it. The Vulkan loader is built from Khronos' source.
 - The Linux packages carry the libraries they need that a desktop may not have (with their copyright files in
   `share/licenses/<name>/`). GLib, the GPU's and display's libraries, the sound servers', fonts and the C++ runtime
-  are left to the system. Each package's `share/licenses/<name>/` holds its license texts.
+  are left to the system. Each package's `share/licenses/<name>/` holds its license texts. The license an archive
+  records (in `index.json` and its `kompoz-package.json`) also names those of the libraries it carries.
 
 **Repository.** A repository is an `index.json` file (format 1) plus one `.tar.gz` archive per package and target.
 

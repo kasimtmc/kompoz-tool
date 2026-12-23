@@ -130,7 +130,7 @@ Bazı kütüphaneler, platformun vermediği Rust dışı parçalara ihtiyaç duy
 GitHub'ın makinelerinde [`.github/workflows/packages.yml`](.github/workflows/packages.yml) derler) ve bu deponun
 `packages-1` sürümünde dosya olarak yayımlanır:
 
-| Paket | Sürüm | Hedefler | Ne için | Lisans |
+| Paket | Sürüm | Hedefler | Ne için | Kendi lisansı |
 | --- | --- | --- | --- | --- |
 | `gstreamer-core`, `gstreamer-base`, `gstreamer-good` | 1.28.10 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `armv7-unknown-linux-gnueabihf` | `media`, `webview` | LGPL-2.1-or-later |
 | `gstreamer-bad`, `gstreamer-libav` | 1.28.10 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `armv7-unknown-linux-gnueabihf` | `webview` | LGPL-2.1-or-later |
@@ -155,7 +155,8 @@ GitHub'ın makinelerinde [`.github/workflows/packages.yml`](.github/workflows/pa
 - Linux paketleri, bir masaüstünde bulunmayabilecek kütüphaneleri telif dosyalarıyla birlikte
   (`share/licenses/<ad>/`) yanlarında taşır. GLib, GPU'nun ve ekranın kütüphaneleri, ses sunucularınınkiler,
   yazı tipleri ve C++ çalışma zamanı sisteme bırakılır. Her paketin `share/licenses/<ad>/` klasöründe lisans
-  metinleri vardır.
+  metinleri vardır. Bir arşivin kaydettiği lisans (`index.json` içinde ve `kompoz-package.json` dosyasında)
+  taşıdığı kütüphanelerinkileri de sayar.
 
 **Depo yapısı:**
 

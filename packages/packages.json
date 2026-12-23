@@ -105,7 +105,7 @@
    "revision": 1,
    "recipe": "wpewebkit.sh",
    "summary": "WPE WebKit with its WPE Platform API (no libwpe), relocatable, with media through GStreamer's packages (<video>, <audio>, Web Audio, MSE) and the libraries it needs that a desktop may not have (ICU, libxslt, WOFF2, …)",
-   "license": "LGPL-2.1-or-later AND BSD-2-Clause",
+   "license": "LGPL-2.1-or-later AND BSD-2-Clause AND BSD-3-Clause AND BSD-3-Clause-Clear AND Apache-2.0 AND MIT AND ISC AND ICU AND IJG AND Zlib AND GPL-3.0-or-later WITH GCC-exception-3.1",
    "libraries": [
     "webview"
    ],
@@ -128,7 +128,7 @@
    "revision": 1,
    "recipe": "libmpv-linux.sh, windows.sh",
    "summary": "mpv's library (client and render API), LGPL: on Linux built with FFmpeg and libplacebo as shared libraries; on Windows mpv's own LGPL build (libmpv-2.dll)",
-   "license": "LGPL-2.1-or-later AND LGPL-3.0-or-later",
+   "license": "LGPL-2.1-or-later AND LGPL-3.0-or-later AND ISC AND BSD-2-Clause AND MIT",
    "libraries": [
     "mpv"
    ],
@@ -146,8 +146,8 @@
     "x86_64-pc-windows-gnu": "LGPL-3.0-or-later",
     "aarch64-pc-windows-msvc": "LGPL-3.0-or-later",
     "aarch64-pc-windows-gnullvm": "LGPL-3.0-or-later",
-    "x86_64-unknown-linux-gnu": "LGPL-2.1-or-later",
-    "aarch64-unknown-linux-gnu": "LGPL-2.1-or-later"
+    "x86_64-unknown-linux-gnu": "LGPL-2.1-or-later AND (LGPL-3.0-or-later OR GPL-2.0-or-later) AND ISC AND BSD-2-Clause AND MIT",
+    "aarch64-unknown-linux-gnu": "LGPL-2.1-or-later AND (LGPL-3.0-or-later OR GPL-2.0-or-later) AND ISC AND BSD-2-Clause AND MIT"
    }
   },
   {
