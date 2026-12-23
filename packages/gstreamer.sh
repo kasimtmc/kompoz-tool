@@ -75,9 +75,16 @@ ninja -C "$WORK/orc-$ORC/build" install
 fetch "https://download.gnome.org/sources/libxml2/${LIBXML2%.*}/libxml2-$LIBXML2.tar.xz" "$LIBXML2_SHA" \
     "$WORK/libxml2-$LIBXML2.tar.xz"
 tar -C "$WORK" -xf "$WORK/libxml2-$LIBXML2.tar.xz"
-meson setup "$WORK/libxml2-$LIBXML2/build" "$WORK/libxml2-$LIBXML2" --prefix="$PREFIX" --libdir=lib \
-    --buildtype=release -Dicu=disabled -Dlzma=disabled -Dpython=false -Dreadline=false -Dhistory=false
-ninja -C "$WORK/libxml2-$LIBXML2/build" install
+# (by its configure script: its libxml2.so.2 has the symbol versions Debian's libxslt asks for, which the Meson
+# build doesn't give it)
+(
+    cd "$WORK/libxml2-$LIBXML2"
+    ./configure --prefix="$PREFIX" --libdir="$PREFIX/lib" --disable-static --without-icu --without-lzma \
+        --without-python --without-readline --without-history --without-debug
+    make -j"$(nproc)"
+    make install
+)
+objdump -T "$PREFIX/lib/libxml2.so.2" | grep -q 'LIBXML2_2.4.30' || { echo "::error::libxml2 without its symbol versions"; exit 1; }
 fetch "https://download.gnome.org/sources/libsoup/${LIBSOUP%.*}/libsoup-$LIBSOUP.tar.xz" "$LIBSOUP_SHA" \
     "$WORK/libsoup-$LIBSOUP.tar.xz"
 tar -C "$WORK" -xf "$WORK/libsoup-$LIBSOUP.tar.xz"
