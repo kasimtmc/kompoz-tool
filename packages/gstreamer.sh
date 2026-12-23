@@ -24,13 +24,18 @@ declare -A SHA=(
 )
 ORC=0.4.44
 ORC_SHA=4aeb97aea2b58224029dc2b23d7d064cfa990cb4fb8c4da440bcbe9c95bc5d2d
+LIBXML2=2.13.9
+LIBXML2_SHA=a2c9ae7b770da34860050c309f903221c67830c86e4a7e760692b803df95143a
+LIBSOUP=3.6.6
+LIBSOUP_SHA=51ed0ae06f9d5a40f401ff459e2e5f652f9a510b7730e1359ee66d14d4872740
 MESON=1.9.1
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y --no-install-recommends build-essential ninja-build pkg-config python3 python3-venv flex bison \
     curl ca-certificates xz-utils patchelf file binutils \
-    libglib2.0-dev libpulse-dev libasound2-dev libogg-dev libxml2-dev libbz2-dev \
+    libglib2.0-dev libpulse-dev libasound2-dev libogg-dev libbz2-dev libnghttp2-dev libpsl-dev libsqlite3-dev \
+    libbrotli-dev \
     libgcrypt20-dev libdrm-dev zlib1g-dev
 python3 -m venv /opt/venv
 /opt/venv/bin/pip install "meson==$MESON"
@@ -50,6 +55,25 @@ tar -C "$WORK" -xf "$WORK/orc-$ORC.tar.xz"
 meson setup "$WORK/orc-$ORC/build" "$WORK/orc-$ORC" --prefix="$PREFIX" --libdir=lib --buildtype=release \
     -Dtests=disabled -Dbenchmarks=disabled -Dexamples=disabled
 ninja -C "$WORK/orc-$ORC/build" install
+
+# libxml2 (MIT) without ICU, for adaptivedemux2's DASH manifests (Debian's links ICU's 30 MB in), and libsoup 3
+# (LGPL-2.1-or-later) without Kerberos and NTLM: gst-plugins-good's soup and adaptivedemux2 plugins load it at
+# run time (by its name: an app has the packages' lib/ folders on LD_LIBRARY_PATH) and register their elements
+# only where it loads. Both into the prefix, carried by gstreamer-good.
+fetch "https://download.gnome.org/sources/libxml2/${LIBXML2%.*}/libxml2-$LIBXML2.tar.xz" "$LIBXML2_SHA" \
+    "$WORK/libxml2-$LIBXML2.tar.xz"
+tar -C "$WORK" -xf "$WORK/libxml2-$LIBXML2.tar.xz"
+meson setup "$WORK/libxml2-$LIBXML2/build" "$WORK/libxml2-$LIBXML2" --prefix="$PREFIX" --libdir=lib \
+    --buildtype=release -Dicu=disabled -Dlzma=disabled -Dpython=disabled -Dreadline=disabled -Dhistory=disabled
+ninja -C "$WORK/libxml2-$LIBXML2/build" install
+fetch "https://download.gnome.org/sources/libsoup/${LIBSOUP%.*}/libsoup-$LIBSOUP.tar.xz" "$LIBSOUP_SHA" \
+    "$WORK/libsoup-$LIBSOUP.tar.xz"
+tar -C "$WORK" -xf "$WORK/libsoup-$LIBSOUP.tar.xz"
+meson setup "$WORK/libsoup-$LIBSOUP/build" "$WORK/libsoup-$LIBSOUP" --prefix="$PREFIX" --libdir=lib \
+    --buildtype=release -Dgssapi=disabled -Dntlm=disabled -Dbrotli=enabled -Dtls_check=false \
+    -Dintrospection=disabled -Dvapi=disabled -Ddocs=disabled -Ddoc_tests=false -Dtests=false -Dautobahn=disabled \
+    -Dinstalled_tests=false -Dsysprof=disabled -Dpkcs11_tests=disabled
+ninja -C "$WORK/libsoup-$LIBSOUP/build" install
 
 build() {
     local project=$1 package=$2
@@ -96,8 +120,14 @@ mkdir -p "$OUT/$TARGET/gstreamer-base/share/licenses/gstreamer-base/orc"
 cp "$WORK/orc-$ORC/COPYING" "$OUT/$TARGET/gstreamer-base/share/licenses/gstreamer-base/orc/"
 python3 "$HERE/bundle.py" --store "$OUT/$TARGET" --name gstreamer-core "${search[@]}"
 python3 "$HERE/bundle.py" --store "$OUT/$TARGET" --name gstreamer-base --depends gstreamer-core "${orc[@]}" "${search[@]}"
+good_licenses=$OUT/$TARGET/gstreamer-good/share/licenses/gstreamer-good
+mkdir -p "$good_licenses/libxml2" "$good_licenses/libsoup"
+cp "$WORK/libxml2-$LIBXML2/Copyright" "$good_licenses/libxml2/"
+cp "$WORK/libsoup-$LIBSOUP/COPYING" "$good_licenses/libsoup/"
 python3 "$HERE/bundle.py" --store "$OUT/$TARGET" --name gstreamer-good --depends gstreamer-core \
-    --depends gstreamer-base "${search[@]}"
+    --depends gstreamer-base --extra libsoup-3.0.so.0 --search "$PREFIX/lib" \
+    --from-recipe "libxml2=libxml2 $LIBXML2, built by this recipe (MIT)\tlibxml2/Copyright" \
+    --from-recipe "libsoup=libsoup $LIBSOUP, built by this recipe (LGPL-2.1-or-later)\tlibsoup/COPYING" "${search[@]}"
 
 # A check, run from the packages alone (the build's prefix moved away): the plugins load, a pipeline plays.
 mv "$PREFIX" "$PREFIX.built"
@@ -105,6 +135,7 @@ S=$OUT/$TARGET
 export GST_PLUGIN_SYSTEM_PATH_1_0="$S/gstreamer-core/lib/gstreamer-1.0:$S/gstreamer-base/lib/gstreamer-1.0:$S/gstreamer-good/lib/gstreamer-1.0"
 export GST_PLUGIN_SCANNER_1_0="$S/gstreamer-core/libexec/gstreamer-1.0/gst-plugin-scanner"
 export GST_REGISTRY_1_0=$WORK/registry.bin
+export LD_LIBRARY_PATH="$S/gstreamer-core/lib:$S/gstreamer-base/lib:$S/gstreamer-good/lib"
 for e in playbin3 decodebin3 uridecodebin3 appsink audioconvert scaletempo videoflip videoconvert qtdemux \
     matroskademux hlsdemux2 dashdemux2 mssdemux2 souphttpsrc autoaudiosink pulsesink alsasink fakesink typefind; do
     "$S/gstreamer-core/bin/gst-inspect-1.0" --exists "$e" || { echo "::error::$e isn't there"; exit 1; }

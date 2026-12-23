@@ -101,6 +101,7 @@ def main():
     a.add_argument("--strip", default="strip")
     a.add_argument("--readelf", default="readelf")
     a.add_argument("--from-recipe", action="append", default=[])
+    a.add_argument("--extra", action="append", default=[], help="a library loaded at run time by name (dlopen)")
     o = a.parse_args()
 
     root = os.path.join(o.store, o.name)
@@ -118,12 +119,17 @@ def main():
     bundled = []  # (soname, source, debian package or None)
     todo = elf_files(root)
     seen = set()
-    while todo:
-        f = todo.pop()
-        if f in seen:
-            continue
-        seen.add(f)
-        needed, _ = dynamic(o.readelf, f)
+    first = True
+    while todo or first:
+        if first:
+            # (the libraries named with --extra: loaded by name at run time, so no file names them)
+            first, needed, f = False, list(o.extra), root
+        else:
+            f = todo.pop()
+            if f in seen:
+                continue
+            seen.add(f)
+            needed, _ = dynamic(o.readelf, f)
         for soname in needed:
             if soname in provided or is_system(soname):
                 continue

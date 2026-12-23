@@ -33,6 +33,7 @@ for name in "$@"; do
             export GST_PLUGIN_SYSTEM_PATH_1_0="$S/gstreamer-core/lib/gstreamer-1.0:$S/gstreamer-base/lib/gstreamer-1.0:$S/gstreamer-good/lib/gstreamer-1.0"
             export GST_PLUGIN_SCANNER_1_0="$S/gstreamer-core/libexec/gstreamer-1.0/gst-plugin-scanner"
             export GST_REGISTRY_1_0=$WORK/registry.bin
+            export LD_LIBRARY_PATH="$S/gstreamer-core/lib:$S/gstreamer-base/lib:$S/gstreamer-good/lib"
             "$S/gstreamer-core/bin/gst-inspect-1.0" | tail -n 1
             for e in playbin3 appsink audioconvert scaletempo videoflip qtdemux matroskademux hlsdemux2 dashdemux2 \
                 souphttpsrc autoaudiosink pulsesink; do
