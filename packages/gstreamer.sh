@@ -84,7 +84,8 @@ tar -C "$WORK" -xf "$WORK/libxml2-$LIBXML2.tar.xz"
     make -j"$(nproc)"
     make install
 )
-objdump -T "$PREFIX/lib/libxml2.so.2" | grep -q 'LIBXML2_2.4.30' || { echo "::error::libxml2 without its symbol versions"; exit 1; }
+objdump -T "$PREFIX/lib/libxml2.so.2" > "$WORK/libxml2.symbols"
+grep -q 'LIBXML2_2.4.30' "$WORK/libxml2.symbols" || { echo "::error::libxml2 without its symbol versions"; exit 1; }
 fetch "https://download.gnome.org/sources/libsoup/${LIBSOUP%.*}/libsoup-$LIBSOUP.tar.xz" "$LIBSOUP_SHA" \
     "$WORK/libsoup-$LIBSOUP.tar.xz"
 tar -C "$WORK" -xf "$WORK/libsoup-$LIBSOUP.tar.xz"
