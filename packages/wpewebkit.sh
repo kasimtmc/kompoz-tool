@@ -51,11 +51,9 @@ if [ -n "$CROSS" ]; then
     mkdir -p "$SYSROOT"
     tar -C "$SYSROOT" -xf "$PWD/sysroot.tar"
     ln -sfn usr/lib "$SYSROOT/lib"
-    # (links to absolute paths pointed into the sysroot; the cross compiler's own C++ headers and runtime where it
-    # looks for them under a sysroot)
+    # (links to absolute paths pointed into the sysroot; Debian's cross compiler finds the C++ headers and runtime
+    # in the sysroot's multiarch folders, where libstdc++-12-dev put them)
     find "$SYSROOT" -type l -lname '/*' | while read -r l; do ln -sfn "$SYSROOT$(readlink "$l")" "$l"; done
-    mkdir -p "$SYSROOT/usr/$CROSS"
-    cp -a "/usr/$CROSS/." "$SYSROOT/usr/$CROSS/"
 else
     apt-get update
     apt-get install -y --no-install-recommends build-essential "${DEPS[@]}"

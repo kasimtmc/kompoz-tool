@@ -3,8 +3,9 @@
 # packages archive`, the index written, everything installed back with `kompoz packages install --repository`, and
 # the Linux packages used from a store on another system than the one they were built on. The archives and
 # index.json are the workflow's artifact `packages-repository`; publishing them as the `packages-1` release's
-# assets is done by hand. A push whose message says `[only <recipe>…]` (gstreamer, libmpv-linux, wpewebkit,
-# windows-prebuilt, vulkan-loader) builds only those; the repository it assembles is then partial.
+# assets is done by hand. A push whose message says `[only <recipe>…]` (gstreamer, libmpv-linux, windows-prebuilt,
+# vulkan-loader, wpewebkit:all or wpewebkit:<target>) builds only those; the repository it assembles is then
+# partial.
 name: packages
 
 on:
@@ -72,7 +73,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 355
     env:
-      BUILD: ${{ !contains(github.event.head_commit.message, '[only') || contains(github.event.head_commit.message, 'wpewebkit') }}
+      BUILD: ${{ !contains(github.event.head_commit.message, '[only') || contains(github.event.head_commit.message, 'wpewebkit:all') || contains(github.event.head_commit.message, format('wpewebkit:{0}', matrix.target)) }}
     steps:
       - if: ${{ env.BUILD == 'true' }}
         uses: actions/checkout@v4
