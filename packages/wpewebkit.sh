@@ -55,7 +55,8 @@ if [ -n "$CROSS" ]; then
         exit 1
     fi
     apt-get update
-    apt-get install -y --no-install-recommends crossbuild-essential-"$DEBARCH" libglib2.0-dev-bin
+    # (the host's compiler too: WebKit's code generators run its preprocessor, /usr/bin/gcc -E)
+    apt-get install -y --no-install-recommends crossbuild-essential-"$DEBARCH" build-essential libglib2.0-dev-bin
     SYSROOT=/opt/sysroot
     mkdir -p "$SYSROOT"
     tar -C "$SYSROOT" -xf "$PWD/sysroot.tar"
