@@ -11,7 +11,7 @@ permissions:
   actions: read
 
 jobs:
-  # End to end (e2e-linux.sh): a new app given media and the WebView by `kompoz add` from the repository, packaged by
+  # The Linux packages from a store (verify-linux.sh), then end to end (e2e-linux.sh): a new app given media and the WebView by `kompoz add` from the repository, packaged by
   # `kompoz package linux`, run from its .tar.gz and its AppImage on X11 (Xvfb, lavapipe) with the shipped packages.
   e2e:
     if: ${{ contains(github.event.head_commit.message, '[e2e ') }}
@@ -47,9 +47,15 @@ jobs:
             libvulkan1 libxkbcommon0 libxkbcommon-x11-0 xkb-data libx11-6 libxi6 libxcursor1 libxrandr2 libx11-xcb1 \
             libxext6 libxtst6 fonts-dejavu-core glib-networking libva2 libva-drm2 libva-x11-2 libva-wayland2 libpulse0 \
             libasound2t64 libpipewire-0.3-0t64 libegl1 libgles2 libgbm1 libdrm2 libwayland-client0 libwayland-egl1 \
-            libfontconfig1 libfreetype6 libepoxy0 desktop-file-utils
+            libfontconfig1 libfreetype6 libepoxy0 desktop-file-utils libglib2.0-dev file
           chmod +x tool/kompoz
+          # (the packages used from a store first, as the packages run's verify job does: GStreamer plays, WPE
+          # WebKit loads a page with its media; then the app)
+          verified=0
+          bash packages/verify-linux.sh tool/kompoz repository x86_64-unknown-linux-gnu gstreamer-core \
+            gstreamer-base gstreamer-good gstreamer-bad gstreamer-libav wpewebkit || verified=$?
           bash packages/e2e-linux.sh tool/kompoz repository KompozR x86_64-unknown-linux-gnu
+          exit $verified
 
   # Windows (e2e-windows.sh): libmpv, lavapipe and the Vulkan loader from the repository through the store into
   # `kompoz package windows`'s folder, its program run from the zip on the shipped lavapipe.

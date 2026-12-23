@@ -29,22 +29,50 @@ static void *sym(const char *name) {
     return s;
 }
 
+/* The title read back: the page sets it from its script, and WebKit may tell the title after the load's end. */
+static void check_title(GObject *view) {
+    const char *(*title)(GObject *) = sym("webkit_web_view_get_title");
+    const char *t = title(view);
+    if (!t || !g_str_has_prefix(t, "KompozR WPE check|"))
+        return;
+    printf("wpe-check: title \"%s\"\n", t);
+    result = 0;
+    if (media) {
+        gchar **f = g_strsplit(t, "|", -1);
+        if (g_strv_length(f) != 5 || !*f[1] || !*f[2] || strcmp(f[3], "true") || strcmp(f[4], "webaudio")) {
+            printf("wpe-check: the page's media isn't all there\n");
+            result = 6;
+        }
+        g_strfreev(f);
+    }
+    g_main_loop_quit(loop);
+}
+
+static void title_changed(GObject *view, GParamSpec *pspec, gpointer data) {
+    check_title(view);
+}
+
+static gboolean no_title(gpointer data) {
+    printf("wpe-check: no title 30 s after the load\n");
+    result = 3;
+    g_main_loop_quit(loop);
+    return FALSE;
+}
+
 static void changed(GObject *view, int event, gpointer data) {
     if (event == 3 /* WEBKIT_LOAD_FINISHED */) {
-        const char *(*title)(GObject *) = sym("webkit_web_view_get_title");
-        printf("wpe-check: loaded, title \"%s\"\n", title(view));
-        const char *t = title(view);
-        result = g_str_has_prefix(t, "KompozR WPE check|") ? 0 : 3;
-        if (result == 0 && media) {
-            gchar **f = g_strsplit(t, "|", -1);
-            if (g_strv_length(f) != 5 || !*f[1] || !*f[2] || strcmp(f[3], "true") || strcmp(f[4], "webaudio")) {
-                printf("wpe-check: the page's media isn't all there\n");
-                result = 6;
-            }
-            g_strfreev(f);
-        }
-        g_main_loop_quit(loop);
+        printf("wpe-check: loaded\n");
+        check_title(view);
+        if (result != 0 && result != 6)
+            g_timeout_add_seconds(30, no_title, NULL);
     }
+}
+
+static void terminated(GObject *view, int reason, gpointer data) {
+    printf("wpe-check: the web process ended (%s)\n",
+           reason == 0 ? "crashed" : reason == 1 ? "out of memory" : "by the app");
+    result = 7;
+    g_main_loop_quit(loop);
 }
 
 static gboolean failed(GObject *view, int event, const char *uri, GError *error, gpointer data) {
@@ -62,6 +90,7 @@ static gboolean timeout(gpointer data) {
 }
 
 int main(int argc, char **argv) {
+    setvbuf(stdout, NULL, _IOLBF, 0);
     media = argc > 2 && strcmp(argv[2], "media") == 0;
     webkit = dlopen(argv[1], RTLD_NOW | RTLD_GLOBAL);
     if (!webkit) {
@@ -79,6 +108,8 @@ int main(int argc, char **argv) {
     printf("wpe-check: user agent %s\n", agent(settings(view)));
     g_signal_connect(view, "load-changed", G_CALLBACK(changed), NULL);
     g_signal_connect(view, "load-failed", G_CALLBACK(failed), NULL);
+    g_signal_connect(view, "notify::title", G_CALLBACK(title_changed), NULL);
+    g_signal_connect(view, "web-process-terminated", G_CALLBACK(terminated), NULL);
     void (*load_html)(GObject *, const char *, const char *) = sym("webkit_web_view_load_html");
     load_html(view,
               "<html><head><script>var v = document.createElement('video');"

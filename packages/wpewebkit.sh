@@ -49,6 +49,11 @@ if [ -n "$SYSROOT_MODE" ]; then
     exit 0
 fi
 if [ -n "$CROSS" ]; then
+    # (a cross build in an emulated container of the target's architecture would take many hours)
+    if [ "$(dpkg --print-architecture)" = "$DEBARCH" ]; then
+        echo "wpewebkit.sh: the cross build runs in a $DEBARCH container; run it in the runner's own" >&2
+        exit 1
+    fi
     apt-get update
     apt-get install -y --no-install-recommends crossbuild-essential-"$DEBARCH" libglib2.0-dev-bin
     SYSROOT=/opt/sysroot
