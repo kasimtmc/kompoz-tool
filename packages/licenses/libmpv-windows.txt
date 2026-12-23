@@ -1,0 +1,13 @@
+libmpv-2.dll: mpv's library, its client and render API (mpv, https://mpv.io), as mpv's own continuous integration
+builds it for Windows and publishes it with its releases (libmpv-v<version>-<arch>-w64-mingw32-lgpl.zip: mpv's
+.github/workflows/build.yml, job mingw64-full, variant lgpl).
+
+That build configures mpv with -Dgpl=false (LGPL-2.1-or-later: LICENSE.LGPL, Copyright) and links it with FFmpeg and
+the libraries of BtbN's FFmpeg-Builds LGPL variant (https://github.com/BtbN/FFmpeg-Builds, variants/defaults-lgpl.sh:
+FFmpeg configured with --enable-version3, so under the GNU Lesser General Public License version 3 or later) — among
+them libass, libplacebo, HarfBuzz, FreeType, FriBidi, dav1d, zlib, Little CMS — statically, into the one DLL.
+The DLL as a whole is therefore under the GNU Lesser General Public License, version 3 or (at your option) any later
+version (LGPL-3.0-or-later: LGPL-3.0.txt, which supplements GPL-3.0.txt); the libraries linked in keep their own,
+compatible licences. An app that ships it ships it as this separate DLL, which its users may replace.
+
+Source: https://github.com/mpv-player/mpv (the release's tag) and https://github.com/BtbN/FFmpeg-Builds.

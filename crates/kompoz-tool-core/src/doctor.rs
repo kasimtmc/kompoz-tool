@@ -459,7 +459,6 @@ fn app_checks(app: &AppCrate, host: &str) -> Result<(Vec<Check>, crate::compat::
                 "gstreamer-core" | "gstreamer-good" => Some("libgstreamer-1.0.so.0"),
                 "gstreamer-base" => Some("libgstbase-1.0.so.0"),
                 "wpewebkit" => Some("libWPEWebKit-2.0.so.1"),
-                "wpebackend-fdo" => Some("libWPEBackend-fdo-1.0.so.1"),
                 "libmpv" => Some("libmpv.so.2"),
                 _ => None,
             };

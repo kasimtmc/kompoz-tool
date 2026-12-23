@@ -297,7 +297,7 @@ pub fn needed_by(library: &str, target: &str) -> Vec<String> {
     let os = target_os(target);
     let names: &[&str] = match (library, os) {
         ("media", "linux") => &["gstreamer-core", "gstreamer-base", "gstreamer-good"],
-        ("webview", "linux") => &["wpewebkit", "wpebackend-fdo"],
+        ("webview", "linux") => &["wpewebkit"],
         ("mpv", "linux" | "windows") => &["libmpv"],
         ("core", "windows") => &["lavapipe", "vulkan-loader"],
         _ => &[],
@@ -925,7 +925,7 @@ mod tests {
         );
         assert!(needed_by("media", "aarch64-linux-android").is_empty());
         assert_eq!(needed_by("core", "x86_64-pc-windows-msvc"), ["lavapipe", "vulkan-loader"]);
-        assert_eq!(needed_by("webview", "aarch64-unknown-linux-gnu"), ["wpewebkit", "wpebackend-fdo"]);
+        assert_eq!(needed_by("webview", "aarch64-unknown-linux-gnu"), ["wpewebkit"]);
         assert_eq!(target_os("wasm32-unknown-unknown"), "web");
     }
 }

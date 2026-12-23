@@ -1,0 +1,134 @@
+{
+ "packages": [
+  {
+   "name": "gstreamer-core",
+   "version": "1.28.10",
+   "revision": 1,
+   "recipe": "gstreamer.sh",
+   "summary": "GStreamer's core: libgstreamer, -base, -controller, -net, the core elements and tracers, the plugin scanner, gst-launch and gst-inspect",
+   "license": "LGPL-2.1-or-later",
+   "libraries": [
+    "media"
+   ],
+   "depends": [],
+   "targets": [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu"
+   ]
+  },
+  {
+   "name": "gstreamer-base",
+   "version": "1.28.10",
+   "revision": 1,
+   "recipe": "gstreamer.sh",
+   "summary": "gst-plugins-base: its libraries (app, audio, video, pbutils, allocators, tag, rtp, rtsp, …) and the plugins KompozR's playbin3 pipeline uses (playback, app, audioconvert, audioresample, videoconvertscale, typefind, volume, ogg, alsa, …)",
+   "license": "LGPL-2.1-or-later",
+   "libraries": [
+    "media"
+   ],
+   "depends": [
+    "gstreamer-core"
+   ],
+   "targets": [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu"
+   ]
+  },
+  {
+   "name": "gstreamer-good",
+   "version": "1.28.10",
+   "revision": 1,
+   "recipe": "gstreamer.sh",
+   "summary": "gst-plugins-good: demuxers (MP4, Matroska/WebM, AVI, FLV, HLS/DASH/Smooth Streaming), parsers, scaletempo, videoflip, autodetect, PulseAudio, souphttpsrc, RTP/RTSP",
+   "license": "LGPL-2.1-or-later",
+   "libraries": [
+    "media"
+   ],
+   "depends": [
+    "gstreamer-core",
+    "gstreamer-base"
+   ],
+   "targets": [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu"
+   ]
+  },
+  {
+   "name": "wpewebkit",
+   "version": "2.54.5",
+   "revision": 1,
+   "recipe": "wpewebkit.sh",
+   "summary": "WPE WebKit with its WPE Platform API (no libwpe, no media), relocatable, with the libraries it needs that a desktop may not have (libsoup 3, ICU, …)",
+   "license": "LGPL-2.1-or-later AND BSD-2-Clause",
+   "libraries": [
+    "webview"
+   ],
+   "depends": [],
+   "targets": [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "armv7-unknown-linux-gnueabihf"
+   ]
+  },
+  {
+   "name": "libmpv",
+   "version": "0.42.0",
+   "revision": 1,
+   "recipe": "libmpv-linux.sh, windows.sh",
+   "summary": "mpv's library (client and render API), LGPL: on Linux built with FFmpeg and libplacebo as shared libraries; on Windows mpv's own LGPL build (libmpv-2.dll)",
+   "license": "LGPL-2.1-or-later AND LGPL-3.0-or-later",
+   "libraries": [
+    "mpv"
+   ],
+   "depends": [],
+   "targets": [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+    "x86_64-pc-windows-gnu",
+    "aarch64-pc-windows-msvc",
+    "aarch64-pc-windows-gnullvm"
+   ],
+   "license_by_target": {
+    "x86_64-pc-windows-msvc": "LGPL-3.0-or-later",
+    "x86_64-pc-windows-gnu": "LGPL-3.0-or-later",
+    "aarch64-pc-windows-msvc": "LGPL-3.0-or-later",
+    "aarch64-pc-windows-gnullvm": "LGPL-3.0-or-later",
+    "x86_64-unknown-linux-gnu": "LGPL-2.1-or-later",
+    "aarch64-unknown-linux-gnu": "LGPL-2.1-or-later"
+   }
+  },
+  {
+   "name": "lavapipe",
+   "version": "26.2.4",
+   "revision": 1,
+   "recipe": "windows.sh",
+   "summary": "Mesa's lavapipe, Vulkan on the CPU, for Windows computers without a Vulkan driver (mesa-dist-win's MSVC build): vulkan_lvp.dll and its driver file",
+   "license": "MIT AND Apache-2.0 WITH LLVM-exception AND Zlib AND BSD-3-Clause",
+   "libraries": [
+    "core"
+   ],
+   "depends": [],
+   "targets": [
+    "x86_64-pc-windows-msvc",
+    "x86_64-pc-windows-gnu"
+   ]
+  },
+  {
+   "name": "vulkan-loader",
+   "version": "1.4.341.0",
+   "revision": 1,
+   "recipe": "vulkan-loader.sh",
+   "summary": "Khronos' Vulkan loader for Windows (vulkan-1.dll), built from its source with MSVC, for computers without one",
+   "license": "Apache-2.0",
+   "libraries": [
+    "core"
+   ],
+   "depends": [],
+   "targets": [
+    "x86_64-pc-windows-msvc",
+    "x86_64-pc-windows-gnu"
+   ]
+  }
+ ]
+}
