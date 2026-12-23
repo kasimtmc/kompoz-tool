@@ -28,7 +28,7 @@ jobs:
         id: run
         env:
           MESSAGE: ${{ github.event.head_commit.message }}
-        run: echo "id=$(echo "$MESSAGE" | grep -oE '\[e2e [0-9]+\]' | grep -oE '[0-9]+')" >> "$GITHUB_OUTPUT"
+        run: echo "id=$(echo "$MESSAGE" | sed -nE 's/.*\[e2e ([0-9]+)\].*/\1/p' | head -n 1)" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
         with:
           name: packages-repository
@@ -71,7 +71,7 @@ jobs:
         id: run
         env:
           MESSAGE: ${{ github.event.head_commit.message }}
-        run: echo "id=$(echo "$MESSAGE" | grep -oE '\[e2e [0-9]+\]' | grep -oE '[0-9]+')" >> "$GITHUB_OUTPUT"
+        run: echo "id=$(echo "$MESSAGE" | sed -nE 's/.*\[e2e ([0-9]+)\].*/\1/p' | head -n 1)" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@v4
         with:
           name: packages-repository
