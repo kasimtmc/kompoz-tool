@@ -70,6 +70,16 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
           df -h /
+      - if: ${{ startsWith(matrix.target, 'armv7') }}
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm
+      - name: The ARMv7 sysroot (Debian 12 armhf, emulated)
+        if: ${{ startsWith(matrix.target, 'armv7') }}
+        run: |
+          docker run --rm --platform linux/arm/v7 -v "$PWD:/w" -w /w debian:bookworm \
+            bash packages/wpewebkit.sh sysroot ${{ matrix.target }}
+          ls -la sysroot.tar
       - name: WPE WebKit for ${{ matrix.target }}
         run: |
           docker run --rm -v "$PWD:/w" -w /w -e OUT=/w/out -e JOBS=4 debian:bookworm \

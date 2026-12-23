@@ -6,7 +6,7 @@
 
 ARCH=$1
 TAG=vulkan-sdk-1.4.341.0
-HEADERS_SHA=${HEADERS_SHA:-}
+HEADERS_SHA=d73bc5036b6556b741f6985ff600ca720308c5f2850e4a43ceb498bd3de069e7
 LOADER_SHA=${LOADER_SHA:-}
 case "$ARCH" in
     x86_64) PLATFORM=x64; TARGETS="x86_64-pc-windows-msvc x86_64-pc-windows-gnu" ;;

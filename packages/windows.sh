@@ -21,7 +21,7 @@ declare -A MPV_SHA=(
     [x86_64]=8e5f77430efc53ef175804ba6618527e3af0448a0dcabf04d3cc72659d1a6fce
     [aarch64]=e5092a8ec0878127fcac2c33d15c566c569bd9dcf13cee4829ae91a2770abbcb
 )
-MPV_SRC_SHA=${MPV_SRC_SHA:-}
+MPV_SRC_SHA=bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd
 TOOL_LICENSES=$HERE/../crates/kompoz-tool-core/windows-dist
 
 sudo apt-get install -y --no-install-recommends p7zip-full binutils-mingw-w64-x86-64 unzip >/dev/null

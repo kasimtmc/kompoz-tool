@@ -76,9 +76,12 @@ def names_in(lib):
     return names
 
 
-def debian_package(path):
+def debian_package(path, root="/"):
+    root = root.rstrip("/")
     for p in (path, os.path.realpath(path)):
-        r = subprocess.run(["dpkg", "-S", p], capture_output=True, text=True)
+        if root and p.startswith(root):
+            p = p[len(root):]
+        r = subprocess.run(["dpkg", f"--root={root or '/'}", "-S", p], capture_output=True, text=True)
         if r.returncode == 0 and r.stdout:
             return r.stdout.split(":")[0].split(",")[0].strip()
     return None
@@ -90,6 +93,7 @@ def main():
     a.add_argument("--name", required=True)
     a.add_argument("--depends", action="append", default=[])
     a.add_argument("--search", action="append", default=[])
+    a.add_argument("--root", default="/")
     a.add_argument("--strip", default="strip")
     a.add_argument("--readelf", default="readelf")
     a.add_argument("--from-recipe", action="append", default=[])
@@ -119,14 +123,15 @@ def main():
         for soname in needed:
             if soname in provided or is_system(soname):
                 continue
-            source = next((os.path.join(d, soname) for d in o.search if os.path.exists(os.path.join(d, soname))), None)
+            dirs = [o.root.rstrip("/") + d if d.startswith(("/usr", "/lib")) else d for d in o.search]
+            source = next((os.path.join(d, soname) for d in dirs if os.path.exists(os.path.join(d, soname))), None)
             if source is None:
                 sys.exit(f"bundle: {os.path.relpath(f, root)} needs {soname}, found nowhere ({', '.join(o.search)})")
             dest = os.path.join(lib, soname)
             shutil.copyfile(os.path.realpath(source), dest)
             os.chmod(dest, 0o755)
             provided.add(soname)
-            bundled.append((soname, os.path.realpath(source), debian_package(source)))
+            bundled.append((soname, os.path.realpath(source), debian_package(source, o.root)))
             todo.append(dest)
 
     # RUNPATHs relative to each file; stripped.
@@ -164,8 +169,10 @@ def main():
             continue
         if pkg is None:
             sys.exit(f"bundle: {soname} ({source}): no Debian package owns it, and no --from-recipe names it")
-        doc = f"/usr/share/doc/{pkg.split(':')[0]}/copyright"
-        version = subprocess.run(["dpkg-query", "-W", "-f=${Version}", pkg], capture_output=True, text=True).stdout
+        doc = f"{o.root.rstrip('/')}/usr/share/doc/{pkg.split(':')[0]}/copyright"
+        version = subprocess.run(
+            ["dpkg-query", f"--root={o.root}", "-W", "-f=${Version}", pkg], capture_output=True, text=True
+        ).stdout
         lines.append(f"{soname}\tDebian 12 package {pkg} {version}\tthird-party/{pkg.split(':')[0]}.copyright")
         os.makedirs(os.path.join(licenses, "third-party"), exist_ok=True)
         if os.path.exists(doc):

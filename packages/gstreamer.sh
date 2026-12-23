@@ -22,13 +22,15 @@ declare -A SHA=(
     [gst-plugins-base]=b8794b37bf24ab961444a32e4584d80718ef46f6172b5894a1cff472703520ab
     [gst-plugins-good]=1d5b4eadb355abebc73007431040802697331f50800b301369dcdbe1435ecd80
 )
+ORC=0.4.44
+ORC_SHA=4aeb97aea2b58224029dc2b23d7d064cfa990cb4fb8c4da440bcbe9c95bc5d2d
 MESON=1.9.1
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update
 apt-get install -y --no-install-recommends build-essential ninja-build pkg-config python3 python3-venv flex bison \
     curl ca-certificates xz-utils patchelf file binutils \
-    libglib2.0-dev libpulse-dev libasound2-dev liborc-0.4-dev liborc-0.4-dev-bin libogg-dev libxml2-dev libbz2-dev \
+    libglib2.0-dev libpulse-dev libasound2-dev libogg-dev libxml2-dev libbz2-dev \
     libgcrypt20-dev libdrm-dev zlib1g-dev
 python3 -m venv /opt/venv
 /opt/venv/bin/pip install "meson==$MESON"
@@ -39,6 +41,15 @@ STAGE=$PWD/stage
 WORK=$PWD/work
 mkdir -p "$WORK" "$STAGE"
 export PKG_CONFIG_PATH=$PREFIX/lib/pkgconfig
+export PATH=$PREFIX/bin:$PATH
+
+# Orc (BSD-2-Clause), newer than Debian 12's (gst-plugins-base wants 0.4.34): into the prefix, carried by the
+# package that needs it first (gstreamer-base).
+fetch "$SRC/orc/orc-$ORC.tar.xz" "$ORC_SHA" "$WORK/orc-$ORC.tar.xz"
+tar -C "$WORK" -xf "$WORK/orc-$ORC.tar.xz"
+meson setup "$WORK/orc-$ORC/build" "$WORK/orc-$ORC" --prefix="$PREFIX" --libdir=lib --buildtype=release \
+    -Dtests=disabled -Dbenchmarks=disabled -Dexamples=disabled
+ninja -C "$WORK/orc-$ORC/build" install
 
 build() {
     local project=$1 package=$2
@@ -80,8 +91,11 @@ build gst-plugins-good gstreamer-good -Dauto_features=disabled -Dorc=enabled -Dh
 # Self-contained, each package's RUNPATHs to itself and the packages it depends on.
 TRIPLET=$(gcc -dumpmachine)
 search=(--search "/usr/lib/$TRIPLET" --search "/lib/$TRIPLET" --search /usr/lib)
+orc=(--search "$PREFIX/lib" --from-recipe "liborc=Orc $ORC, built by this recipe (BSD-2-Clause)\torc/COPYING")
+mkdir -p "$OUT/$TARGET/gstreamer-base/share/licenses/gstreamer-base/orc"
+cp "$WORK/orc-$ORC/COPYING" "$OUT/$TARGET/gstreamer-base/share/licenses/gstreamer-base/orc/"
 python3 "$HERE/bundle.py" --store "$OUT/$TARGET" --name gstreamer-core "${search[@]}"
-python3 "$HERE/bundle.py" --store "$OUT/$TARGET" --name gstreamer-base --depends gstreamer-core "${search[@]}"
+python3 "$HERE/bundle.py" --store "$OUT/$TARGET" --name gstreamer-base --depends gstreamer-core "${orc[@]}" "${search[@]}"
 python3 "$HERE/bundle.py" --store "$OUT/$TARGET" --name gstreamer-good --depends gstreamer-core \
     --depends gstreamer-base "${search[@]}"
 
