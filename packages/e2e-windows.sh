@@ -6,11 +6,13 @@
 #
 #   e2e-windows.sh <kompoz.exe> <repository dir> <KompozR checkout> <target triple>
 set -euo pipefail
-KOMPOZ=$(realpath "$1")
-REPO=$(realpath "$2")
-KOMPOZR=$(realpath "$3")
+# (Windows' own paths, D:/…, for the tool: Git's bash gives /d/…)
+win() { cygpath -m "$(realpath "$1")"; }
+KOMPOZ=$(win "$1")
+REPO=$(win "$2")
+KOMPOZR=$(win "$3")
 TARGET=$4
-WORK=$(mktemp -d)
+WORK=$(win "$(mktemp -d)")
 export KOMPOZ_PACKAGES_HOME=$WORK/store
 APP=$WORK/apps/w2e
 
