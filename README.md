@@ -80,14 +80,34 @@ core = "0.3.0"           # libraries and tools: the KompozR cores it works with 
 
 ## Prebuilt packages
 
-Some libraries need non-Rust parts a platform doesn't provide:
+Some libraries need non-Rust parts a platform doesn't provide. They are built once from the recipes in
+[`packages/`](packages/) (pinned sources with their SHA-256, built on GitHub's runners by
+[`.github/workflows/packages.yml`](.github/workflows/packages.yml)) and published as files of this repository's
+`packages-1` release:
 
-- GStreamer, in pieces, for `media` on Linux
-- WPE WebKit for `webview`, on three architectures
-- libmpv
-- Mesa's lavapipe and the Vulkan loader for Windows
+| Package | Version | Targets | For | License |
+| --- | --- | --- | --- | --- |
+| `gstreamer-core`, `gstreamer-base`, `gstreamer-good` | 1.28.10 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `armv7-unknown-linux-gnueabihf` | `media`, `webview` | LGPL-2.1-or-later |
+| `gstreamer-bad`, `gstreamer-libav` | 1.28.10 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `armv7-unknown-linux-gnueabihf` | `webview` | LGPL-2.1-or-later |
+| `wpewebkit` | 2.54.5 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `armv7-unknown-linux-gnueabihf` | `webview` | LGPL-2.1-or-later AND BSD-2-Clause |
+| `libmpv` | 0.42.0 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, `x86_64-pc-windows-gnu`, `aarch64-pc-windows-msvc`, `aarch64-pc-windows-gnullvm` | `mpv` | LGPL-2.1-or-later (Linux), LGPL-3.0-or-later (Windows) |
+| `lavapipe` | 26.2.4 | `x86_64-pc-windows-msvc`, `x86_64-pc-windows-gnu` | Windows' software Vulkan | MIT AND Apache-2.0 WITH LLVM-exception AND Zlib AND BSD-3-Clause |
+| `vulkan-loader` | 1.4.341.0 | `x86_64-pc-windows-msvc`, `x86_64-pc-windows-gnu` | Windows' software Vulkan | Apache-2.0 |
+| `kompozr-android-bridges` | 0.4.0 | `android` | Android without Gradle | Apache-2.0 |
 
-These parts are built once and published as files of this repository's GitHub releases (`packages-1`).
+- GStreamer is shared libraries, nothing GPL (no -ugly, no x264). The media library needs core, base and good
+  (KompozR decodes AV1, VP9, VP8, Theora, Opus, Vorbis, FLAC and MP3 itself). `gstreamer-bad` has the parsers, the
+  MPEG-TS demuxer, dav1d and VA-API's decoders; `gstreamer-libav` has FFmpeg's decoders of H.264, H.265, AAC, MP3
+  and AC-3 (FFmpeg built LGPL, decoders only).
+- WPE WebKit is built for the WPE Platform API that KompozR's WebView uses (no libwpe, no WPEBackend-fdo), with
+  media through the GStreamer packages (`<video>`, `<audio>`, Web Audio, Media Source Extensions; it depends on all
+  five). It finds its helper processes beside its library, so it runs from wherever it is unpacked.
+- libmpv on Linux is mpv built without its GPL parts, with FFmpeg and libplacebo as LGPL shared libraries. On
+  Windows it is mpv's own LGPL build (`libmpv-2.dll`; FFmpeg in it is LGPL version 3).
+- lavapipe is mesa-dist-win's MSVC build, as KompozR's CI ships it. The Vulkan loader is built from Khronos' source.
+- The Linux packages carry the libraries they need that a desktop may not have (with their copyright files in
+  `share/licenses/<name>/`). GLib, the GPU's and display's libraries, the sound servers', fonts and the C++ runtime
+  are left to the system. Each package's `share/licenses/<name>/` holds its license texts.
 
 **Repository.** A repository is an `index.json` file (format 1) plus one `.tar.gz` archive per package and target.
 
@@ -102,7 +122,14 @@ These parts are built once and published as files of this repository's GitHub re
 - Layout: `<target>/<name>/`.
 - A new version is unpacked next to the old one and then swapped in.
 
-`kompoz package` and `kompoz dev` find the installed packages there.
+`kompoz package windows` takes `lavapipe`, `vulkan-loader` and `libmpv` from there (and ships their license
+files), `kompoz package android` takes `kompozr-android-bridges`; `kompoz doctor` and `kompoz licenses` report what
+is installed. `kompoz package linux` ships the Linux packages an app's libraries need (with the packages they
+depend on) in its .tar.gz, AppImage and Flatpak: `lib/<package>/packages/<name>/`, their licenses in
+`share/licenses/<package>/packages/`, and `bin/<program>` (the AppImage's AppRun) a launcher that runs the program
+with them (`LD_LIBRARY_PATH`, GStreamer's `GST_PLUGIN_SYSTEM_PATH_1_0`, `GST_PLUGIN_SCANNER_1_0` and a registry of
+the app's own); its .deb, .rpm and AUR package ask the system instead. `kompoz dev` runs the app with the same
+variables pointing into the store. A package that isn't installed is said, and the system's is used.
 
 **Other sources.** `--repository <dir>` (or `KOMPOZ_PACKAGES`) installs from a folder instead, which is useful offline
 and for testing. `kompoz packages archive` builds an archive and its index entry from a folder.

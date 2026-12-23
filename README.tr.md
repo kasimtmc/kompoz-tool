@@ -125,14 +125,37 @@ core = "0.3.0"           # kütüphaneler ve araçlar: çalıştığı KompozR �
 
 ## Hazır paketler
 
-Bazı kütüphaneler, platformun vermediği Rust dışı parçalara ihtiyaç duyar:
+Bazı kütüphaneler, platformun vermediği Rust dışı parçalara ihtiyaç duyar. Bu parçalar
+[`packages/`](packages/) içindeki tariflerden bir kez derlenir (kaynaklar SHA-256 özetleriyle sabitlenmiştir,
+GitHub'ın makinelerinde [`.github/workflows/packages.yml`](.github/workflows/packages.yml) derler) ve bu deponun
+`packages-1` sürümünde dosya olarak yayımlanır:
 
-- Linux'ta `media` için parça parça GStreamer
-- `webview` için üç mimaride WPE WebKit
-- libmpv
-- Windows için Mesa lavapipe ve Vulkan yükleyicisi
+| Paket | Sürüm | Hedefler | Ne için | Lisans |
+| --- | --- | --- | --- | --- |
+| `gstreamer-core`, `gstreamer-base`, `gstreamer-good` | 1.28.10 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `armv7-unknown-linux-gnueabihf` | `media`, `webview` | LGPL-2.1-or-later |
+| `gstreamer-bad`, `gstreamer-libav` | 1.28.10 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `armv7-unknown-linux-gnueabihf` | `webview` | LGPL-2.1-or-later |
+| `wpewebkit` | 2.54.5 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `armv7-unknown-linux-gnueabihf` | `webview` | LGPL-2.1-or-later AND BSD-2-Clause |
+| `libmpv` | 0.42.0 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, `x86_64-pc-windows-gnu`, `aarch64-pc-windows-msvc`, `aarch64-pc-windows-gnullvm` | `mpv` | LGPL-2.1-or-later (Linux), LGPL-3.0-or-later (Windows) |
+| `lavapipe` | 26.2.4 | `x86_64-pc-windows-msvc`, `x86_64-pc-windows-gnu` | Windows'un yazılımsal Vulkan'ı | MIT AND Apache-2.0 WITH LLVM-exception AND Zlib AND BSD-3-Clause |
+| `vulkan-loader` | 1.4.341.0 | `x86_64-pc-windows-msvc`, `x86_64-pc-windows-gnu` | Windows'un yazılımsal Vulkan'ı | Apache-2.0 |
+| `kompozr-android-bridges` | 0.4.0 | `android` | Gradle'sız Android | Apache-2.0 |
 
-Bu parçalar bir kez derlenir ve bu deponun GitHub sürümlerinde (`packages-1`) dosya olarak yayımlanır.
+- GStreamer paylaşılan kütüphanelerdir; GPL olan hiçbir şey yoktur (-ugly yok, x264 yok). `media` kütüphanesi core,
+  base ve good'a ihtiyaç duyar (AV1, VP9, VP8, Theora, Opus, Vorbis, FLAC ve MP3'ü KompozR kendisi çözer).
+  `gstreamer-bad` ayrıştırıcıları, MPEG-TS ayırıcısını, dav1d'yi ve VA-API çözücülerini; `gstreamer-libav`
+  FFmpeg'in H.264, H.265, AAC, MP3 ve AC-3 çözücülerini içerir (FFmpeg LGPL olarak, yalnızca çözücülerle derlenir).
+- WPE WebKit, KompozR'ın WebView'unun kullandığı WPE Platform API'si için (libwpe ve WPEBackend-fdo olmadan),
+  ortam desteği GStreamer paketleri üzerinden olacak biçimde derlenir (`<video>`, `<audio>`, Web Audio, Media Source
+  Extensions; beş GStreamer paketine de bağımlıdır). Yardımcı süreçlerini kütüphanesinin yanında bulur; nereye
+  açılırsa oradan çalışır.
+- Linux'taki libmpv, mpv'nin GPL parçaları olmadan, FFmpeg ve libplacebo LGPL paylaşılan kütüphaneler olarak
+  derlenmiş halidir. Windows'ta mpv'nin kendi LGPL derlemesidir (`libmpv-2.dll`; içindeki FFmpeg LGPL sürüm 3'tür).
+- lavapipe, KompozR'ın CI'ının bugün gönderdiği mesa-dist-win MSVC derlemesidir. Vulkan yükleyicisi Khronos'un
+  kaynağından derlenir.
+- Linux paketleri, bir masaüstünde bulunmayabilecek kütüphaneleri telif dosyalarıyla birlikte
+  (`share/licenses/<ad>/`) yanlarında taşır. GLib, GPU'nun ve ekranın kütüphaneleri, ses sunucularınınkiler,
+  yazı tipleri ve C++ çalışma zamanı sisteme bırakılır. Her paketin `share/licenses/<ad>/` klasöründe lisans
+  metinleri vardır.
 
 **Depo yapısı:**
 
@@ -151,7 +174,16 @@ Bu parçalar bir kez derlenir ve bu deponun GitHub sürümlerinde (`packages-1`)
 - Paketler kullanıcıya özel bir depoya kurulur: `$KOMPOZ_PACKAGES_HOME`, yoksa `<veri klasörü>/kompoz/packages`.
 - Yerleşim `<hedef>/<ad>/` biçimindedir.
 - Yeni sürüm eskisinin yanına açılır, ardından eskisinin yerine geçer.
-- `kompoz package` ve `kompoz dev` kurulu paketleri burada bulur.
+- `kompoz package windows`, `lavapipe`, `vulkan-loader` ve `libmpv` paketlerini buradan alır (lisans
+  dosyalarıyla birlikte gönderir); `kompoz package android`, `kompozr-android-bridges` paketini alır.
+  `kompoz doctor` ve `kompoz licenses` kurulu olanları bildirir.
+- `kompoz package linux`, uygulamanın kütüphanelerinin ihtiyaç duyduğu Linux paketlerini (bağımlı oldukları
+  paketlerle birlikte) .tar.gz, AppImage ve Flatpak paketlerine koyar: `lib/<paket>/packages/<ad>/`, lisansları
+  `share/licenses/<paket>/packages/` altında; `bin/<program>` (AppImage'da AppRun) programı onlarla çalıştıran
+  bir başlatıcıdır (`LD_LIBRARY_PATH`, GStreamer'ın `GST_PLUGIN_SYSTEM_PATH_1_0`, `GST_PLUGIN_SCANNER_1_0`
+  değişkenleri ve uygulamaya ait bir kayıt dosyası). .deb, .rpm ve AUR paketleri bunun yerine sistemden ister.
+- `kompoz dev` uygulamayı depoyu gösteren aynı değişkenlerle çalıştırır. Kurulu olmayan bir paket bildirilir ve
+  sisteminki kullanılır.
 
 **Başka kaynaklar ve indirme:**
 

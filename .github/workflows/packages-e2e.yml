@@ -1,0 +1,52 @@
+# The Linux packages end to end (packages/e2e-linux.sh), on a packages run's repository: a push whose message says
+# `[e2e <run id>]` uses that run's `packages-repository` artifact and this push's tool.
+name: packages-e2e
+
+on:
+  push:
+    branches: [packages-recipes]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  # End to end (e2e-linux.sh): a new app given media and the WebView by `kompoz add` from the repository, packaged by
+  # `kompoz package linux`, run from its .tar.gz and its AppImage on X11 (Xvfb, lavapipe) with the shipped packages.
+  e2e:
+    if: ${{ contains(github.event.head_commit.message, '[e2e ') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: kasimtmc/KompozR
+          path: KompozR
+      - uses: dtolnay/rust-toolchain@stable
+      - name: The packages run the push names
+        id: run
+        env:
+          MESSAGE: ${{ github.event.head_commit.message }}
+        run: echo "id=$(echo "$MESSAGE" | grep -oE '\[e2e [0-9]+\]' | grep -oE '[0-9]+')" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages-repository
+          path: repository
+          run-id: ${{ steps.run.outputs.id }}
+          github-token: ${{ github.token }}
+      - name: The tool of this push
+        run: cargo build --release -p kompoz-tool && mkdir tool && cp target/release/kompoz tool/
+      - name: An app with media and the WebView, from kompoz add to its packages run
+        run: |
+          if ! python3 -c "import json,sys; sys.exit(0 if any(p['name']=='wpewebkit' for p in json.load(open('repository/index.json'))['packages']) else 1)"; then
+            echo "::warning::the repository has no wpewebkit (a partial run): no end-to-end check"
+            exit 0
+          fi
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb xauth dbus mesa-vulkan-drivers \
+            libvulkan1 libxkbcommon0 libxkbcommon-x11-0 xkb-data libx11-6 libxi6 libxcursor1 libxrandr2 libx11-xcb1 \
+            libxext6 libxtst6 fonts-dejavu-core glib-networking libva2 libva-drm2 libva-x11-2 libva-wayland2 libpulse0 \
+            libasound2t64 libpipewire-0.3-0t64 libegl1 libgles2 libgbm1 libdrm2 libwayland-client0 libwayland-egl1 \
+            libfontconfig1 libfreetype6 libepoxy0 desktop-file-utils
+          chmod +x tool/kompoz
+          bash packages/e2e-linux.sh tool/kompoz repository KompozR x86_64-unknown-linux-gnu
