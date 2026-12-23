@@ -137,8 +137,11 @@ build gstreamer gstreamer-core \
 base_plugins=(app audioconvert audiomixer audiorate audioresample audiotestsrc compositor debugutils drm dsd encoding
     gio gio-typefinder overlaycomposition pbtypes playback rawparse subparse tcp typefind videoconvertscale videorate
     videotestsrc volume alsa ogg opus vorbis theora gl)
+# (OpenGL and OpenGL ES together where Debian's GL headers let them be: not on armhf, which has OpenGL ES)
+gl_api=opengl,gles2
+if [ "$TARGET" = armv7-unknown-linux-gnueabihf ]; then gl_api=gles2; fi
 build gst-plugins-base gstreamer-base -Dauto_features=disabled -Dorc=enabled -Dtools=enabled \
-    -Dgl_api=opengl,gles2 -Dgl_platform=egl -Dgl_winsys=egl,surfaceless -Dgl-graphene=disabled -Dgl-jpeg=disabled \
+    -Dgl_api=$gl_api -Dgl_platform=egl -Dgl_winsys=egl,surfaceless -Dgl-graphene=disabled -Dgl-jpeg=disabled \
     -Dgl-png=disabled $(printf -- '-D%s=enabled ' "${base_plugins[@]}")
 
 good_plugins=(apetag audiofx audioparsers auparse autodetect avi deinterlace debugutils equalizer flv icydemux id3demux
