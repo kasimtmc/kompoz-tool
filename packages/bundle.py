@@ -78,9 +78,13 @@ def names_in(lib):
 
 def debian_package(path, root="/"):
     root = root.rstrip("/")
+    candidates = []
     for p in (path, os.path.realpath(path)):
         if root and p.startswith(root):
             p = p[len(root):]
+        # (a merged /usr: dpkg knows a library by the path its package installed, /lib/… or /usr/lib/…)
+        candidates += [p, p[4:] if p.startswith("/usr/lib/") else "/usr" + p if p.startswith("/lib/") else p]
+    for p in candidates:
         r = subprocess.run(["dpkg", f"--root={root or '/'}", "-S", p], capture_output=True, text=True)
         if r.returncode == 0 and r.stdout:
             return r.stdout.split(":")[0].split(",")[0].strip()

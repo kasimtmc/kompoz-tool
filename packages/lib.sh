@@ -71,7 +71,9 @@ check_imports() {
                     avrt.dll | ksuser.dll | imm32.dll | comdlg32.dll | comctl32.dll | powrprof.dll | userenv.dll | \
                     iphlpapi.dll | dbghelp.dll | opengl32.dll | msvcrt.dll | ucrtbase.dll | normaliz.dll | \
                     mmdevapi.dll | propsys.dll | hid.dll | wldap32.dll | rpcrt4.dll | shcore.dll | dwrite.dll | \
-                    d2d1.dll | gdiplus.dll | winhttp.dll | wininet.dll | mscoree.dll | psapi.dll | dcomp.dll) ;;
+                    d2d1.dll | gdiplus.dll | winhttp.dll | wininet.dll | mscoree.dll | psapi.dll | dcomp.dll | \
+                    ncrypt.dll | usp10.dll | avicap32.dll | wsock32.dll | bcryptprimitives.dll | mfreadwrite.dll | \
+                    winspool.drv | msimg32.dll | wtsapi32.dll | netapi32.dll) ;;
                 *) if [ ! -f "$dir/$i" ] && ! ls "$dir" | grep -qix "$i"; then
                     echo "::error::$(basename "$dll") imports $i, neither Windows' nor shipped beside it"
                     bad=1

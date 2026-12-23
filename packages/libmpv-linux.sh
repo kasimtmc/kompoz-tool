@@ -1,7 +1,8 @@
 #!/bin/bash
 # libmpv for the mpv library on Linux (kompoz-mpv loads libmpv.so.2), LGPL throughout, shared libraries:
-#   mpv built with -Dgpl=false (LGPL-2.1-or-later), libmpv only (no player), its render API's OpenGL/EGL, VA-API and
-#   DRM for hardware decoding, PipeWire, PulseAudio and ALSA for sound, Wayland where the build has it;
+#   mpv built with -Dgpl=false (LGPL-2.1-or-later), libmpv only (no player), its render API's OpenGL/EGL, Wayland
+#   and VA-API (through Wayland) where the build has them, PipeWire, PulseAudio and ALSA for sound (no DRM output:
+#   it needs libdisplay-info, which Debian 12 hasn't, and an app renders through the render API);
 #   FFmpeg built shared without --enable-gpl and --enable-version3 (LGPL-2.1-or-later), with dav1d and GnuTLS;
 #   libplacebo (LGPL-2.1-or-later) built for OpenGL.
 # The libraries they need that the system doesn't give (libass, FriBidi, dav1d, GnuTLS and its own, Little CMS, …)
@@ -70,8 +71,9 @@ meson setup "$M/build" "$M" --prefix="$PREFIX" --libdir=lib --buildtype=release 
     -Dsdl2-video=disabled -Dsdl2-gamepad=disabled -Djack=disabled -Dopenal=disabled -Doss-audio=disabled \
     -Dsndio=disabled -Dcaca=disabled -Dsixel=disabled -Dx11=disabled -Dxv=disabled -Dvdpau=disabled \
     -Dvulkan=disabled -Dshaderc=disabled -Dspirv-cross=disabled -Dcuda-hwaccel=disabled -Dcuda-interop=disabled \
-    -Dpipewire=enabled -Dpulse=enabled -Dalsa=enabled -Degl=enabled -Dgl=enabled -Dplain-gl=enabled -Ddrm=enabled \
-    -Dgbm=enabled -Degl-drm=enabled -Dvaapi=enabled -Dvaapi-drm=enabled -Dlcms2=enabled -Dzlib=enabled \
+    -Dpipewire=enabled -Dpulse=enabled -Dalsa=enabled -Degl=enabled -Dgl=enabled -Dplain-gl=enabled \
+    -Ddrm=disabled -Dgbm=disabled -Degl-drm=disabled -Dvaapi-drm=disabled -Dvaapi=auto -Dwayland=auto \
+    -Dlcms2=enabled -Dzlib=enabled \
     -Dlibavdevice=disabled -Djpeg=disabled -Dmanpage-build=disabled -Dhtml-build=disabled -Dpdf-build=disabled
 grep -E "gpl|GPL" "$M/build/meson-logs/meson-log.txt" | tail -n 5 || true
 ninja -C "$M/build" install

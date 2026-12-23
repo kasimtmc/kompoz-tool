@@ -169,6 +169,7 @@ jobs:
           find stage -maxdepth 2
           partial=
           [ "${{ needs.linux.result }}${{ needs.wpewebkit.result }}${{ needs.windows-prebuilt.result }}${{ needs.vulkan-loader.result }}" = successsuccesssuccesssuccess ] || partial=--partial
+          [ "${{ contains(github.event.head_commit.message, '[only') }}" = false ] || partial=--partial
           bash packages/assemble.sh artifacts/kompoz-tool/kompoz stage repository $partial
           ls -la repository
       - uses: actions/upload-artifact@v4
