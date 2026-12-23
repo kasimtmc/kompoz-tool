@@ -122,8 +122,11 @@ jobs:
           ls -la sysroot.tar
       - if: ${{ env.BUILD == 'true' }}
         name: WPE WebKit for ${{ matrix.target }}
+        # (the runner's own platform named: after the ARMv7 sysroot step, the local debian:bookworm is the armhf one,
+        # which would run the whole cross build emulated)
         run: |
-          docker run --rm -v "$PWD:/w" -w /w -e OUT=/w/out -e JOBS=4 debian:bookworm \
+          docker run --rm --platform linux/${{ endsWith(matrix.runner, '-arm') && 'arm64' || 'amd64' }} -v "$PWD:/w" \
+            -w /w -e OUT=/w/out -e JOBS=4 debian:bookworm \
             bash packages/wpewebkit.sh ${{ matrix.target }}
       - if: ${{ env.BUILD == 'true' }}
         run: sudo tar -C out -cf stage-wpewebkit-${{ matrix.target }}.tar .
