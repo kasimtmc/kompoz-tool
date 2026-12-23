@@ -1,4 +1,4 @@
-//! What `cargo xtask dev` watches: the app's sources (Rust, the Kotlin syntax's `.kt` files, manifests, resources)
+//! What `cargo xtask dev` watches: the app's sources (Rust, the Kotlin syntax's `.kr` files, manifests, resources)
 //! under some directories, with the system's own file events — inotify on Linux (and Android's hosts), Windows'
 //! `ReadDirectoryChangesW`, macOS's FSEvents —, else (another system, or the system's refusing: too many inotify
 //! watches) by looking at the files' times and sizes twice a second. Changes come on a channel as the paths that
@@ -596,18 +596,18 @@ mod tests {
         std::fs::create_dir_all(root.join("target/debug")).unwrap();
         std::fs::write(root.join("target/debug/app"), "built").unwrap();
         std::fs::create_dir_all(root.join("src/screens")).unwrap();
-        std::fs::write(root.join("src/screens/home.kt"), "fun Home() {}").unwrap();
+        std::fs::write(root.join("src/screens/home.kr"), "fun Home() {}").unwrap();
         let mut seen = Vec::new();
         let until = Instant::now() + Duration::from_secs(10);
         while Instant::now() < until
-            && !(seen.contains(&root.join("src/main.rs")) && seen.contains(&root.join("src/screens/home.kt")))
+            && !(seen.contains(&root.join("src/main.rs")) && seen.contains(&root.join("src/screens/home.kr")))
         {
             if let Ok(Some(paths)) = debounced.next(Duration::from_millis(500)) {
                 seen.extend(paths);
             }
         }
         assert!(seen.contains(&root.join("src/main.rs")), "{seen:?}");
-        assert!(seen.contains(&root.join("src/screens/home.kt")), "{seen:?}");
+        assert!(seen.contains(&root.join("src/screens/home.kr")), "{seen:?}");
         assert!(!seen.iter().any(|p| p.ends_with("main.rs~") || p.starts_with(root.join("target"))), "{seen:?}");
     }
 
@@ -654,8 +654,8 @@ mod tests {
     fn a_directory_s_event_is_its_files() {
         let root = temp("directories");
         std::fs::create_dir_all(root.join("src/screens")).unwrap();
-        std::fs::write(root.join("src/screens/home.kt"), "").unwrap();
-        std::fs::write(root.join("src/screens/home.kt~"), "").unwrap();
+        std::fs::write(root.join("src/screens/home.kr"), "").unwrap();
+        std::fs::write(root.join("src/screens/home.kr~"), "").unwrap();
         std::fs::create_dir_all(root.join("target/debug")).unwrap();
         std::fs::write(root.join("target/debug/app"), "").unwrap();
         let roots = vec![root.clone()];
@@ -665,7 +665,7 @@ mod tests {
             drop(tx);
             rx.into_iter().collect::<Vec<_>>()
         };
-        let home = root.join("src").join("screens").join("home.kt");
+        let home = root.join("src").join("screens").join("home.kr");
         assert_eq!(told(root.join("src").join("screens"), true), vec![home.clone()]);
         assert_eq!(told(root.join("src"), false), Vec::<PathBuf>::new());
         assert_eq!(told(root.join("target"), true), Vec::<PathBuf>::new());

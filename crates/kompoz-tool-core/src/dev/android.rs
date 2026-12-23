@@ -6,7 +6,7 @@
 //! KompozActivity and KompozR's prebuilt bridges are there and of its KompozR — the library built by cargo-ndk, the
 //! APK by the tool (aapt2, its own dex, zip and signature with the debug key, debuggable) —, else with Gradle
 //! (`assembleDebug`, offline); `--gradle` / `--no-gradle` choose. A change of the Rust (or of the Kotlin syntax's
-//! `.kt` files, which are its sources) rebuilds the library alone with cargo-ndk, as both builds do, and pushes it
+//! `.kr` files, which are its sources) rebuilds the library alone with cargo-ndk, as both builds do, and pushes it
 //! into the app's own files (`run-as`: a debuggable app's), where KompozActivity loads it before the APK's; then
 //! the app goes through a process death — HOME (its state saved: `onSaveInstanceState`), `am kill`, started again —
 //! and comes back with the state it saved, as after any process death. A change of an Android project's own files
@@ -482,9 +482,9 @@ mod tests {
         assert_eq!(rebuild_for(&[kotlin]), Rebuild::Install);
         let manifest = workspace.join("examples/showcase/android/app/src/main/AndroidManifest.xml");
         assert_eq!(rebuild_for(&[manifest]), Rebuild::Install);
-        // The Kotlin syntax's .kt files are the Rust's sources.
+        // The Kotlin syntax's .kr files are the Rust's sources.
         let rust =
-            [workspace.join("examples/showcase/src/main.rs"), workspace.join("examples/counter-kotlin/src/counter.kt")];
+            [workspace.join("examples/showcase/src/main.rs"), workspace.join("examples/counter-kotlin/src/counter.kr")];
         assert_eq!(rebuild_for(&rust), Rebuild::Library);
         // (the platform's Rust for Android isn't a Gradle project's)
         assert_eq!(rebuild_for(&[workspace.join("crates/core/kompoz-platform/src/android/app.rs")]), Rebuild::Library);

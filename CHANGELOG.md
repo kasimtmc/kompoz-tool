@@ -70,4 +70,7 @@ runs this tool.
   and libraries.js, the threaded decoding module with `--threads`), so a change of the framework's JavaScript
   alone is served after the page reloads; before, the copies made when the session started were served until it
   was restarted.
+- KompozR's Kotlin-syntax files are `.kr` (KompozR's first and last letters; a `.kt` file is an error to KompozR,
+  which says to rename it): `kompoz new --kotlin` makes `src/app.kr`, read by `kompoz_file!("src/app.kr")`, its
+  imports KompozR's `dev.kompozr.<crate>` (the deprecated `plyg.kompozr` no longer written).
 - `kompoz-tool-core`: all of the above as a Rust API, for editor plugins and developer tools.

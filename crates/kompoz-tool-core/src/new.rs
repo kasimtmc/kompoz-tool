@@ -8,7 +8,7 @@
 //!                   (name, id, icons: what `kompoz package` reads); outside KompozR a workspace of its own (with its
 //!                   profile for Android; from a checkout its Cargo.lock: the crates' versions KompozR is tested with)
 //! src/lib.rs        the app (TITLE, its composable `App`, `android_app!`: the library Android loads)
-//! src/app.kt        its UI in Kotlin's syntax (the default, --kotlin; Compose's own words), or in lib.rs in Rust's
+//! src/app.kr        its UI in Kotlin's syntax (the default, --kotlin; Compose's own words), or in lib.rs in Rust's
 //!                   (--rust)
 //! src/main.rs       the desktop's and the web's program: a window showing `App`
 //! build.rs          Windows' resources (icon, manifest, version)
@@ -36,7 +36,7 @@ const CARGO_TOML: &str = include_str!("../templates/new/Cargo.toml.in");
 const BUILD_RS: &str = include_str!("../templates/new/build.rs.in");
 const MAIN_RS: &str = include_str!("../templates/new/main.rs.in");
 const LIB_KOTLIN: &str = include_str!("../templates/new/lib-kotlin.rs.in");
-const APP_KT: &str = include_str!("../templates/new/app.kt.in");
+const APP_KR: &str = include_str!("../templates/new/app.kr.in");
 const LIB_RUST: &str = include_str!("../templates/new/lib-rust.rs.in");
 const LIBRARY_TOML: &str = include_str!("../templates/library/Cargo.toml.in");
 const LIBRARY_RS: &str = include_str!("../templates/library/lib.rs.in");
@@ -326,7 +326,7 @@ pub fn create(o: &Options) -> Result<PathBuf, String> {
     write(&dir.join("src/main.rs"), fill(MAIN_RS, &values)?.as_bytes())?;
     if o.kotlin {
         write(&dir.join("src/lib.rs"), fill(LIB_KOTLIN, &values)?.as_bytes())?;
-        write(&dir.join("src/app.kt"), fill(APP_KT, &values)?.as_bytes())?;
+        write(&dir.join("src/app.kr"), fill(APP_KR, &values)?.as_bytes())?;
     } else {
         write(&dir.join("src/lib.rs"), fill(LIB_RUST, &values)?.as_bytes())?;
     }
@@ -519,7 +519,7 @@ pub(crate) fn android_project(dir: &Path, values: &[(&str, &str)], package: &str
 }
 
 fn readme(o: &Options, title: &str, id: &str) -> String {
-    let ui = if o.kotlin { "src/app.kt (Kotlin's syntax, as Compose writes it)" } else { "src/lib.rs (Rust's syntax)" };
+    let ui = if o.kotlin { "src/app.kr (Kotlin's syntax, as Compose writes it)" } else { "src/lib.rs (Rust's syntax)" };
     let mut text = format!(
         "# {title}\n\nA KompozR app. Its UI: {ui}; its program: src/main.rs.\n\n```sh\ncargo run\n\
          KOMPOZ_HEADLESS=1 KOMPOZ_SCRIPT=\"wait 30; shot shot.png; quit\" cargo run   # without a display\n\
