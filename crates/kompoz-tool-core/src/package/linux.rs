@@ -635,7 +635,7 @@ fn make_appimage(
     if let Some(libmpv) = libmpv {
         libraries::ship_with(libmpv, &dir.join("usr/lib").join(&app.package).join(MPV_FOLDER))?;
     }
-    // (appimagetool looks for AppStream's older name, `.appdata.xml`, and validates what it finds)
+    // (AppStream's older name, `.appdata.xml`, which AppImage tools still look for)
     symlink(
         &format!("{}.metainfo.xml", app.id),
         &dir.join("usr/share/metainfo").join(format!("{}.appdata.xml", app.id)),
@@ -670,6 +670,9 @@ fn make_appimage(
             .env("ARCH", arch)
             // (its own extracted copy in a folder of its own, not the current one's)
             .env("TMPDIR", dir.parent().unwrap_or(dir))
+            // (the AppStream metadata was validated already (`validate`: its errors fail, its warnings shown);
+            // appimagetool's own check would fail on a warning too, an app without a homepage, say)
+            .arg("--no-appstream")
             .arg("--runtime-file")
             .arg(&runtime)
             .arg(dir)
