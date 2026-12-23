@@ -5,8 +5,8 @@
 #   - the WPE Platform API only (ENABLE_WPE_LEGACY_API=OFF): no libwpe, no WPEBackend-fdo; the headless platform
 #     kept (DRM and Wayland platforms off: KompozR brings its own display);
 #   - media through this repository's GStreamer packages (gstreamer.sh: core, base, good, bad, libav, which it
-#     depends on): <video> and <audio>, Web Audio, Media Source Extensions; GStreamer's GL off (frames on the CPU,
-#     as KompozR's display draws); no camera or microphone (MEDIA_STREAM), WebRTC, encrypted media, WebCodecs or
+#     depends on): <video> and <audio>, Web Audio, Media Source Extensions; GStreamer's GL on (WebKit's tested
+#     configuration: without it, its GBM build doesn't compile); no camera or microphone (MEDIA_STREAM), WebRTC, encrypted media, WebCodecs or
 #     media recorder; no bubblewrap sandbox (its helper programs aren't in a relocatable package), no speech, spell
 #     checking, gamepads, WebXR, WebDriver, documentation or introspection;
 #   - relocatable (wpewebkit-relocatable.py): the library finds its helper processes and injected bundle beside
@@ -111,7 +111,7 @@ cmake -S "$S" -B "$WORK/build" -G Ninja "${cross[@]}" -DPORT=WPE -DCMAKE_BUILD_T
     -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON \
     -DENABLE_WPE_LEGACY_API=OFF -DENABLE_WPE_PLATFORM=ON -DENABLE_WPE_PLATFORM_HEADLESS=ON \
     -DENABLE_WPE_PLATFORM_DRM=OFF -DENABLE_WPE_PLATFORM_WAYLAND=OFF -DENABLE_WPE_QT_API=OFF \
-    -DUSE_GSTREAMER=ON -DUSE_GSTREAMER_GL=OFF -DUSE_GSTREAMER_TRANSCODER=OFF -DUSE_GSTREAMER_WEBRTC=OFF \
+    -DUSE_GSTREAMER=ON -DUSE_GSTREAMER_GL=ON -DUSE_GSTREAMER_TRANSCODER=OFF -DUSE_GSTREAMER_WEBRTC=OFF \
     -DENABLE_VIDEO=ON -DENABLE_WEB_AUDIO=ON -DENABLE_MEDIA_SOURCE=ON -DENABLE_MEDIA_STREAM=OFF \
     -DENABLE_MEDIA_RECORDER=OFF -DENABLE_WEB_CODECS=OFF -DENABLE_ENCRYPTED_MEDIA=OFF -DENABLE_THUNDER=OFF \
     -DENABLE_WEB_RTC=OFF -DENABLE_WEBXR=OFF -DENABLE_GAMEPAD=OFF \
