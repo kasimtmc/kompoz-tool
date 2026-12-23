@@ -40,12 +40,27 @@
 //! An app that plays with libmpv (kompoz-mpv) ships it in the AppImage and the Flatpak, with the libraries it needs
 //! that a desktop doesn't have (`lib/<package>/mpv/`, libraries.rs: kompoz-mpv loads it from beside the program);
 //! the other packages ask the system for it (the .tar.gz's README says to install it).
+//!
+//! The prebuilt packages its KompozR libraries need (GStreamer's for `media`, WPE WebKit for `webview`, libmpv for
+//! `mpv`: `repository::needed_by`), where they are installed in the store for the target (`kompoz add`,
+//! `kompoz packages install`), are shipped in the .tar.gz, the AppImage and the Flatpak:
+//!
+//! ```text
+//! lib/<package>/packages/<name>/             each package as the store has it (its lib/, libexec/, share/licenses/)
+//! share/licenses/<package>/packages/<name>/  its licenses
+//! bin/<program>                              a launcher (prebuilt.rs) that runs ../lib/<package>/<program> with
+//!                                            them (LD_LIBRARY_PATH, GStreamer's plugins, scanner and registry)
+//! ```
+//!
+//! (the AppImage's AppRun the same launcher). The .deb, the .rpm and the AUR's package ask the system for them, as
+//! before; a package that isn't installed is said, and the app uses the system's.
 
 use super::app::{App, Opens};
 use super::desktop::{desktop_entry, metainfo, xml_escaped};
 use super::libraries::{self, LIBMPV, MPV_FOLDER};
 use super::system::{self, Needs};
 use super::{Flatpak, Made, Options, archive, copy, copy_tree, licenses, on_path, run_checked, symlink, write_file};
+use crate::prebuilt::{self, Layout};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -176,7 +191,7 @@ fn polkit_policy(app: &App, message: &str) -> String {
     )
 }
 
-fn readme(app: &App, top: &str, mpv: bool) -> String {
+fn readme(app: &App, top: &str, mpv: bool, shipped: &[Layout]) -> String {
     let polkit = match &app.authentication {
         Some(_) => format!(
             "Its authentication prompt needs its polkit action where polkit looks for it:\n\
@@ -185,11 +200,23 @@ fn readme(app: &App, top: &str, mpv: bool) -> String {
         ),
         None => String::new(),
     };
-    let mpv = if mpv {
+    let mpv = if mpv && !shipped.iter().any(|l| l.name == "libmpv") {
         "It plays media with mpv: it needs libmpv (libmpv.so.2: Debian's and Ubuntu's libmpv2, Fedora's mpv-libs,\n\
          Arch's mpv).\n\n"
     } else {
         ""
+    };
+    let mpv = if shipped.is_empty() {
+        mpv.to_string()
+    } else {
+        let names: Vec<&str> = shipped.iter().map(|l| l.name.as_str()).collect();
+        format!(
+            "{mpv}It ships prebuilt libraries in lib/{package}/{folder}/ ({names}); bin/{bin} runs it with them.\n\n",
+            package = app.package,
+            folder = prebuilt::FOLDER,
+            names = names.join(", "),
+            bin = app.bin
+        )
     };
     format!(
         "{name} {version} for Linux ({id})\n\n\
@@ -237,8 +264,10 @@ pub(crate) fn run(root: &Path, app: &App, o: &Options, out: &Path) -> Result<Vec
     let linked = crate::linked::linked(root, manifest, &app.package, &target)?;
     let needs = needs(app, &linked, &program)?;
     println!("package: the app's KompozR libraries: {}", linked.libraries().into_iter().collect::<Vec<_>>().join(", "));
-    // (libmpv shipped in the AppImage and the Flatpak: found here first, so a package isn't made without it)
-    let libmpv = if needs.mpv && (o.appimage || o.flatpak != Flatpak::No) {
+    // (libmpv shipped in the AppImage and the Flatpak: found here first, so a package isn't made without it; the
+    // store's, where it has it)
+    let store_mpv = prebuilt::linux_packages(&["mpv"].into(), &target).0;
+    let libmpv = if needs.mpv && store_mpv.is_empty() && (o.appimage || o.flatpak != Flatpak::No) {
         Some(libraries::find_library(LIBMPV).ok_or_else(|| {
             format!(
                 "{}'s program plays with libmpv (kompoz-mpv), which the AppImage and the Flatpak ship: {LIBMPV} isn't \
@@ -253,6 +282,7 @@ pub(crate) fn run(root: &Path, app: &App, o: &Options, out: &Path) -> Result<Vec
     if needs.mpv {
         println!("package: the app plays with libmpv: shipped in the AppImage and the Flatpak, needed by the others");
     }
+    let (shipped, libmpv) = prebuilt_packages(&linked, &needs, &target, libmpv)?;
     let packager = system::maintainer(app);
     if (o.deb != Made::No || o.rpm != Made::No) && !system::has_address(packager) {
         println!(
@@ -275,9 +305,19 @@ pub(crate) fn run(root: &Path, app: &App, o: &Options, out: &Path) -> Result<Vec
         strip(&tree.join("lib").join(&app.package).join(&app.bin), &arch)?;
     }
     validate(&tree, app)?;
+    // (the prebuilt packages in a copy of the layout: the distributions' packages ask the system for them)
+    let shipped_tree = if shipped.is_empty() {
+        tree.clone()
+    } else {
+        let with = staging.join("shipped-tree");
+        copy_tree_links(&tree, &with)?;
+        ship_packages(app, &shipped, &with)?;
+        with
+    };
+    let layout: Vec<Layout> = shipped.iter().map(|(n, d)| Layout::of(n, d)).collect();
     let tar_dir = staging.join("tar");
-    copy_tree_links(&tree, &tar_dir)?;
-    write_file(&tar_dir.join("README.txt"), readme(app, &top, needs.mpv).as_bytes(), 0o644)?;
+    copy_tree_links(&shipped_tree, &tar_dir)?;
+    write_file(&tar_dir.join("README.txt"), readme(app, &top, needs.mpv, &layout).as_bytes(), 0o644)?;
     let tar_gz = out.join(format!("{top}.tar.gz"));
     archive::write_tar_gz(&tar_dir, &top, &tar_gz)?;
     made.push(tar_gz.clone());
@@ -286,7 +326,7 @@ pub(crate) fn run(root: &Path, app: &App, o: &Options, out: &Path) -> Result<Vec
     let mut appimage = None;
     if o.appimage {
         let path = out.join(format!("{top}.AppImage"));
-        make_appimage(app, &tree, libmpv.as_deref(), &staging.join("AppDir"), &arch, &path)?;
+        make_appimage(app, &shipped_tree, libmpv.as_deref(), &layout, &staging.join("AppDir"), &arch, &path)?;
         made.push(path.clone());
         appimage = Some(path);
     }
@@ -302,11 +342,11 @@ pub(crate) fn run(root: &Path, app: &App, o: &Options, out: &Path) -> Result<Vec
                     Some(libmpv) => {
                         let with = staging.join("flatpak-tree");
                         let _ = std::fs::remove_dir_all(&with);
-                        copy_tree_links(&tree, &with)?;
+                        copy_tree_links(&shipped_tree, &with)?;
                         libraries::ship_with(libmpv, &with.join("lib").join(&app.package).join(MPV_FOLDER))?;
                         with
                     }
-                    None => tree.clone(),
+                    None => shipped_tree.clone(),
                 };
                 let build =
                     make_flatpak(app, &needs.sandbox, &builder, &flatpak_tree, &staging.join("flatpak"), &arch, &path)?;
@@ -568,6 +608,7 @@ fn make_appimage(
     app: &App,
     tree: &Path,
     libmpv: Option<&Path>,
+    shipped: &[Layout],
     dir: &Path,
     arch: &str,
     out: &Path,
@@ -599,13 +640,24 @@ fn make_appimage(
         &format!("{}.metainfo.xml", app.id),
         &dir.join("usr/share/metainfo").join(format!("{}.appdata.xml", app.id)),
     )?;
-    let launcher = format!(
-        "#!/bin/sh\n# {name}: the program in the AppImage, run with what it was given.\n\
-         HERE=\"$(dirname \"$(readlink -f \"$0\")\")\"\nexec \"$HERE/usr/lib/{package}/{bin}\" \"$@\"\n",
-        name = app.name,
-        package = app.package,
-        bin = app.bin
-    );
+    let launcher = if shipped.is_empty() {
+        format!(
+            "#!/bin/sh\n# {name}: the program in the AppImage, run with what it was given.\n\
+             HERE=\"$(dirname \"$(readlink -f \"$0\")\")\"\nexec \"$HERE/usr/lib/{package}/{bin}\" \"$@\"\n",
+            name = app.name,
+            package = app.package,
+            bin = app.bin
+        )
+    } else {
+        let lib = format!("usr/lib/{}", app.package);
+        prebuilt::linux_launcher(
+            &app.name,
+            &app.id,
+            &format!("{lib}/{}", prebuilt::FOLDER),
+            &format!("{lib}/{}", app.bin),
+            shipped,
+        )
+    };
     write_file(&dir.join("AppRun"), launcher.as_bytes(), 0o755)?;
     write_file(&dir.join(format!("{}.desktop", app.id)), desktop_entry(app, &app.bin).as_bytes(), 0o644)?;
     let icon = app.largest_icon().ok_or("no icon")?;
@@ -623,6 +675,64 @@ fn make_appimage(
             .arg(dir)
             .arg(out),
     )
+}
+
+/// The prebuilt packages shipped with the app (module docs): those of its KompozR libraries installed in the store
+/// for `target` (libmpv only where it plays with it), the missing said; and libmpv to ship from the system, none
+/// where the store's is shipped.
+fn prebuilt_packages(
+    linked: &crate::linked::Linked,
+    needs: &Needs,
+    target: &str,
+    libmpv: Option<PathBuf>,
+) -> Result<(Vec<(String, PathBuf)>, Option<PathBuf>), String> {
+    let (mut found, missing) = prebuilt::linux_packages(&linked.libraries(), target);
+    found.retain(|(n, _)| n != "libmpv" || needs.mpv);
+    for name in missing.iter().filter(|n| *n != "libmpv" || needs.mpv) {
+        println!(
+            "package: the prebuilt package {name} isn't installed for {target} (`kompoz packages install {name} \
+             --target {target}`): not shipped, the app uses the system's"
+        );
+    }
+    if !found.is_empty() {
+        let names: Vec<&str> = found.iter().map(|(n, _)| n.as_str()).collect();
+        println!(
+            "package: prebuilt packages shipped in the .tar.gz, the AppImage and the Flatpak: {}",
+            names.join(", ")
+        );
+    }
+    let libmpv = if found.iter().any(|(n, _)| n == "libmpv") { None } else { libmpv };
+    Ok((found, libmpv))
+}
+
+/// The prebuilt `packages` put into the layout at `tree` (module docs): each package's folder beside the program,
+/// its licenses with the app's, and `bin/<program>` a launcher running the program with them.
+pub(crate) fn ship_packages(app: &App, packages: &[(String, PathBuf)], tree: &Path) -> Result<(), String> {
+    let lib = tree.join("lib").join(&app.package);
+    let mut layout = Vec::new();
+    for (name, dir) in packages {
+        let into = lib.join(prebuilt::FOLDER).join(name);
+        let _ = std::fs::remove_dir_all(&into);
+        copy_tree_links(dir, &into)?;
+        // (the store's own record of where it was installed from isn't the package's)
+        let _ = std::fs::remove_file(into.join(crate::repository::INSTALLED_FILE));
+        let texts = dir.join("share/licenses").join(name);
+        if texts.is_dir() {
+            copy_tree_links(&texts, &tree.join("share/licenses").join(&app.package).join(prebuilt::FOLDER).join(name))?;
+        }
+        layout.push(Layout::of(name, dir));
+    }
+    let bin = tree.join("bin").join(&app.bin);
+    let _ = std::fs::remove_file(&bin);
+    let up = format!("../lib/{}", app.package);
+    let text = prebuilt::linux_launcher(
+        &app.name,
+        &app.id,
+        &format!("{up}/{}", prebuilt::FOLDER),
+        &format!("{up}/{}", app.bin),
+        &layout,
+    );
+    write_file(&bin, text.as_bytes(), 0o755)
 }
 
 /// flatpak-builder as it can be run here: the system's, or Flathub's app.
@@ -808,11 +918,49 @@ mod tests {
 
     #[test]
     fn the_readme_says_how_to_install() {
-        let text = readme(&sample_app(), "top", false);
+        let text = readme(&sample_app(), "top", false, &[]);
         assert!(text.contains("cp -r bin lib share ~/.local/"));
         assert!(text.contains("./bin/showcase"));
         assert!(!text.contains("polkit") && !text.contains("libmpv"));
-        assert!(readme(&sample_app(), "top", true).contains("libmpv2"));
+        assert!(readme(&sample_app(), "top", true, &[]).contains("libmpv2"));
+        let shipped = [Layout { name: "libmpv".into(), lib: true, plugins: false, scanner: false }];
+        let text = readme(&sample_app(), "top", true, &shipped);
+        assert!(!text.contains("libmpv2") && text.contains("ships prebuilt libraries"), "{text}");
+    }
+
+    /// The store's packages put into the layout: beside the program, their licenses with the app's, the program
+    /// run by a launcher at bin/ that has them.
+    #[cfg(unix)]
+    #[test]
+    fn the_prebuilt_packages_are_shipped_beside_the_program() {
+        let app = sample_app();
+        let root = std::env::temp_dir().join(format!("kompoz-ship-packages-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let store = root.join("store/gstreamer-core");
+        write_file(&store.join("lib/libgstreamer-1.0.so.0.2810.0"), b"elf", 0o644).unwrap();
+        symlink("libgstreamer-1.0.so.0.2810.0", &store.join("lib/libgstreamer-1.0.so.0")).unwrap();
+        write_file(&store.join("lib/gstreamer-1.0/libgstcoreelements.so"), b"elf", 0o644).unwrap();
+        write_file(&store.join("libexec/gstreamer-1.0/gst-plugin-scanner"), b"elf", 0o755).unwrap();
+        write_file(&store.join("share/licenses/gstreamer-core/COPYING"), b"LGPL", 0o644).unwrap();
+        write_file(&store.join(crate::repository::INSTALLED_FILE), b"{}", 0o644).unwrap();
+        let tree = root.join("tree");
+        write_file(&tree.join("lib").join(&app.package).join(&app.bin), b"program", 0o755).unwrap();
+        symlink(&format!("../lib/{}/{}", app.package, app.bin), &tree.join("bin").join(&app.bin)).unwrap();
+        ship_packages(&app, &[("gstreamer-core".to_string(), store.clone())], &tree).unwrap();
+        let shipped = tree.join("lib").join(&app.package).join("packages/gstreamer-core");
+        assert!(std::fs::symlink_metadata(shipped.join("lib/libgstreamer-1.0.so.0")).unwrap().file_type().is_symlink());
+        assert!(shipped.join("lib/gstreamer-1.0/libgstcoreelements.so").is_file());
+        assert!(shipped.join("libexec/gstreamer-1.0/gst-plugin-scanner").is_file());
+        assert!(!shipped.join(crate::repository::INSTALLED_FILE).exists());
+        let licenses = tree.join("share/licenses").join(&app.package).join("packages/gstreamer-core/COPYING");
+        assert_eq!(std::fs::read_to_string(licenses).unwrap(), "LGPL");
+        let bin = tree.join("bin").join(&app.bin);
+        assert!(!std::fs::symlink_metadata(&bin).unwrap().file_type().is_symlink());
+        let launcher = std::fs::read_to_string(&bin).unwrap();
+        assert!(launcher.contains(&format!("p=\"$here/../lib/{}/packages\"", app.package)), "{launcher}");
+        assert!(launcher.contains("GST_PLUGIN_SCANNER_1_0") && launcher.contains("$p/gstreamer-core/lib"));
+        assert!(launcher.ends_with(&format!("exec \"$here/../lib/{}/{}\" \"$@\"\n", app.package, app.bin)));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -840,6 +988,6 @@ mod tests {
         assert!(policy.contains("<action id=\"dev.kompozr.my-app.authenticate\">"));
         assert!(policy.contains("<message>Show &lt;your&gt; notes</message>"));
         assert!(policy.contains("<allow_active>auth_self</allow_active>"));
-        assert!(readme(&app, "top", false).contains("polkit-1/actions/dev.kompozr.my-app.policy"));
+        assert!(readme(&app, "top", false, &[]).contains("polkit-1/actions/dev.kompozr.my-app.policy"));
     }
 }

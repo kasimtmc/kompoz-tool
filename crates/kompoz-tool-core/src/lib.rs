@@ -25,6 +25,7 @@ pub mod new;
 pub mod package;
 pub mod pe;
 pub mod png;
+pub mod prebuilt;
 pub mod preview;
 pub mod project;
 pub mod repository;
