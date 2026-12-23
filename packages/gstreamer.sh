@@ -76,16 +76,17 @@ fetch "https://download.gnome.org/sources/libxml2/${LIBXML2%.*}/libxml2-$LIBXML2
     "$WORK/libxml2-$LIBXML2.tar.xz"
 tar -C "$WORK" -xf "$WORK/libxml2-$LIBXML2.tar.xz"
 # (by its configure script: its libxml2.so.2 has the symbol versions Debian's libxslt asks for, which the Meson
-# build doesn't give it)
+# build doesn't give it; with the debug functions, which Debian's libxml2 exports and its libxslt calls)
 (
     cd "$WORK/libxml2-$LIBXML2"
     ./configure --prefix="$PREFIX" --libdir="$PREFIX/lib" --disable-static --without-icu --without-lzma \
-        --without-python --without-readline --without-history --without-debug
+        --without-python --without-readline --without-history
     make -j"$(nproc)"
     make install
 )
 objdump -T "$PREFIX/lib/libxml2.so.2" > "$WORK/libxml2.symbols"
 grep -q 'LIBXML2_2.4.30' "$WORK/libxml2.symbols" || { echo "::error::libxml2 without its symbol versions"; exit 1; }
+grep -q 'xmlXPathDebugDumpObject' "$WORK/libxml2.symbols" || { echo "::error::libxml2 without its debug functions"; exit 1; }
 fetch "https://download.gnome.org/sources/libsoup/${LIBSOUP%.*}/libsoup-$LIBSOUP.tar.xz" "$LIBSOUP_SHA" \
     "$WORK/libsoup-$LIBSOUP.tar.xz"
 tar -C "$WORK" -xf "$WORK/libsoup-$LIBSOUP.tar.xz"

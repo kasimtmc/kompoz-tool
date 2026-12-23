@@ -24,7 +24,7 @@
    "revision": 1,
    "recipe": "gstreamer.sh",
    "summary": "gst-plugins-base: its libraries (app, audio, video, pbutils, allocators, tag, rtp, rtsp, gl, …) and the plugins KompozR's playbin3 pipeline uses (playback, app, audioconvert, audioresample, videoconvertscale, typefind, volume, ogg, alsa, …), Opus, Vorbis and Theora's decoders, OpenGL (EGL)",
-   "license": "LGPL-2.1-or-later",
+   "license": "LGPL-2.1-or-later AND BSD-2-Clause AND BSD-3-Clause AND (LGPL-2.1-only OR MPL-1.1) AND MIT AND Libpng-2.0",
    "libraries": [
     "media",
     "webview"
@@ -44,7 +44,7 @@
    "revision": 1,
    "recipe": "gstreamer.sh",
    "summary": "gst-plugins-good: demuxers (MP4, Matroska/WebM, AVI, FLV, HLS/DASH/Smooth Streaming), parsers, scaletempo, videoflip, autodetect, PulseAudio, souphttpsrc (with libsoup 3), RTP/RTSP, VP8/VP9 (libvpx)",
-   "license": "LGPL-2.1-or-later",
+   "license": "LGPL-2.1-or-later AND MIT AND bzip2-1.0.6 AND (LGPL-3.0-or-later OR GPL-2.0-or-later) AND blessing AND BSD-3-Clause",
    "libraries": [
     "media",
     "webview"
@@ -65,7 +65,7 @@
    "revision": 1,
    "recipe": "gstreamer.sh",
    "summary": "gst-plugins-bad: its libraries (mpegts, codecparsers, play, …), the video parsers, the MPEG-TS demuxer, AV1 (libaom), opusparse and VA-API's decoders",
-   "license": "LGPL-2.1-or-later",
+   "license": "LGPL-2.1-or-later AND BSD-2-Clause",
    "libraries": [
     "webview"
    ],
