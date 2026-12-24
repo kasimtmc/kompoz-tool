@@ -1,0 +1,247 @@
+# The prebuilt package repository's packages (crates/kompoz-tool-core/src/repository.rs), built from the recipes in
+# packages/: each recipe's packages laid out as the store keeps them, then archived with the tool's own `kompoz
+# packages archive`, the index written, everything installed back with `kompoz packages install --repository`, and
+# the Linux packages used from a store on another system than the one they were built on. The archives and
+# index.json are the workflow's artifact `packages-repository`; publishing them as the `packages-1` release's
+# assets is done by hand. A push whose message says `[only <recipe>[:<target>]…]` (gstreamer, libmpv-linux, windows-prebuilt,
+# vulkan-loader, wpewebkit:all or wpewebkit:<target>) builds only those; the repository it assembles is then
+# partial.
+name: packages
+
+on:
+  push:
+    branches: [packages-recipes]
+    paths: [packages/**, .github/workflows/packages.yml, '!packages/e2e-*.sh', '!packages/checks/e2e-app.rs']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tool:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo build --release -p kompoz-tool
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kompoz-tool
+          path: target/release/kompoz
+          retention-days: 7
+
+  # Linux packages, built in debian:bookworm (glibc 2.36) on the architecture's own runner (ARMv7's GStreamer in an
+  # emulated armhf container: it has no runner of its own).
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { recipe: gstreamer, target: x86_64-unknown-linux-gnu, runner: ubuntu-24.04 }
+          - { recipe: gstreamer, target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm }
+          - { recipe: gstreamer, target: armv7-unknown-linux-gnueabihf, runner: ubuntu-24.04, platform: linux/arm/v7 }
+          - { recipe: libmpv-linux, target: x86_64-unknown-linux-gnu, runner: ubuntu-24.04 }
+          - { recipe: libmpv-linux, target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 355
+    env:
+      BUILD: ${{ !contains(github.event.head_commit.message, '[only') || contains(github.event.head_commit.message, format('{0} ', matrix.recipe)) || contains(github.event.head_commit.message, format('{0}]', matrix.recipe)) || contains(github.event.head_commit.message, format('{0}:{1}', matrix.recipe, matrix.target)) }}
+    steps:
+      - if: ${{ env.BUILD == 'true' }}
+        uses: actions/checkout@v4
+      - if: ${{ env.BUILD == 'true' && matrix.platform }}
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm
+      - if: ${{ env.BUILD == 'true' }}
+        name: ${{ matrix.recipe }} for ${{ matrix.target }}
+        run: |
+          docker run --rm ${{ matrix.platform && format('--platform {0}', matrix.platform) || '' }} -v "$PWD:/w" -w /w -e OUT=/w/out \
+            -e GST_DEV=/w/gst-dev.tar debian:bookworm bash packages/${{ matrix.recipe }}.sh ${{ matrix.target }}
+      - if: ${{ env.BUILD == 'true' }}
+        run: sudo tar -C out -cf stage-${{ matrix.recipe }}-${{ matrix.target }}.tar .
+      - if: ${{ env.BUILD == 'true' && matrix.recipe == 'gstreamer' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: gst-dev-${{ matrix.target }}
+          path: gst-dev.tar
+          retention-days: 7
+      - if: ${{ env.BUILD == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage-${{ matrix.recipe }}-${{ matrix.target }}
+          path: stage-${{ matrix.recipe }}-${{ matrix.target }}.tar
+          retention-days: 7
+
+  # WPE WebKit: natively on x86-64 and AArch64, cross-compiled for ARMv7 on x86-64; with the same run's GStreamer.
+  wpewebkit:
+    needs: [linux]
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-gnu, runner: ubuntu-24.04 }
+          - { target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm }
+          - { target: armv7-unknown-linux-gnueabihf, runner: ubuntu-24.04 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 355
+    env:
+      BUILD: ${{ !contains(github.event.head_commit.message, '[only') || contains(github.event.head_commit.message, 'wpewebkit:all') || contains(github.event.head_commit.message, format('wpewebkit:{0}', matrix.target)) }}
+    steps:
+      - if: ${{ env.BUILD == 'true' }}
+        uses: actions/checkout@v4
+      - if: ${{ env.BUILD == 'true' }}
+        name: Room on the disk
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          df -h /
+      - if: ${{ env.BUILD == 'true' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: gst-dev-${{ matrix.target }}
+      - if: ${{ env.BUILD == 'true' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: stage-gstreamer-${{ matrix.target }}
+      - if: ${{ env.BUILD == 'true' }}
+        name: GStreamer's packages
+        run: |
+          mkdir gst-stage
+          tar -C gst-stage -xf stage-gstreamer-${{ matrix.target }}.tar
+          ls gst-stage/* gst-dev.tar
+      - if: ${{ env.BUILD == 'true' && startsWith(matrix.target, 'armv7') }}
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm
+      - if: ${{ env.BUILD == 'true' && startsWith(matrix.target, 'armv7') }}
+        name: The ARMv7 sysroot (Debian 12 armhf, emulated)
+        run: |
+          docker run --rm --platform linux/arm/v7 -v "$PWD:/w" -w /w debian:bookworm \
+            bash packages/wpewebkit.sh sysroot ${{ matrix.target }}
+          ls -la sysroot.tar
+      - if: ${{ env.BUILD == 'true' }}
+        name: WPE WebKit for ${{ matrix.target }}
+        # (the runner's own platform named: after the ARMv7 sysroot step, the local debian:bookworm is the armhf one,
+        # which would run the whole cross build emulated)
+        run: |
+          docker run --rm --platform linux/${{ endsWith(matrix.runner, '-arm') && 'arm64' || 'amd64' }} -v "$PWD:/w" \
+            -w /w -e OUT=/w/out -e JOBS=4 debian:bookworm \
+            bash packages/wpewebkit.sh ${{ matrix.target }}
+      - if: ${{ env.BUILD == 'true' }}
+        run: sudo tar -C out -cf stage-wpewebkit-${{ matrix.target }}.tar .
+      - if: ${{ env.BUILD == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage-wpewebkit-${{ matrix.target }}
+          path: stage-wpewebkit-${{ matrix.target }}.tar
+          retention-days: 7
+
+  # Windows: lavapipe and libmpv from their upstream's builds (pinned), the Vulkan loader built with MSVC.
+  windows-prebuilt:
+    runs-on: ubuntu-24.04
+    env:
+      BUILD: ${{ !contains(github.event.head_commit.message, '[only') || contains(github.event.head_commit.message, 'windows-prebuilt') }}
+    steps:
+      - if: ${{ env.BUILD == 'true' }}
+        uses: actions/checkout@v4
+      - if: ${{ env.BUILD == 'true' }}
+        name: lavapipe and libmpv
+        run: |
+          export OBJDUMP=$(command -v llvm-objdump || ls /usr/bin/llvm-objdump-* | sort -V | tail -n 1)
+          bash packages/windows.sh lavapipe x86_64
+          bash packages/windows.sh libmpv x86_64
+          bash packages/windows.sh libmpv aarch64
+      - if: ${{ env.BUILD == 'true' }}
+        run: tar -C out -cf stage-windows.tar .
+      - if: ${{ env.BUILD == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage-windows
+          path: stage-windows.tar
+          retention-days: 7
+
+  vulkan-loader:
+    runs-on: windows-2025
+    env:
+      BUILD: ${{ !contains(github.event.head_commit.message, '[only') || contains(github.event.head_commit.message, 'vulkan-loader') }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - if: ${{ env.BUILD == 'true' }}
+        uses: actions/checkout@v4
+      - if: ${{ env.BUILD == 'true' }}
+        run: bash packages/vulkan-loader.sh x86_64
+      - if: ${{ env.BUILD == 'true' }}
+        run: tar -C out -cf stage-vulkan-loader.tar .
+      - if: ${{ env.BUILD == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage-vulkan-loader
+          path: stage-vulkan-loader.tar
+          retention-days: 7
+
+  assemble:
+    needs: [tool, linux, wpewebkit, windows-prebuilt, vulkan-loader]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Archives, index, installed back
+        run: |
+          sudo apt-get install -y --no-install-recommends binutils-mingw-w64-x86-64 >/dev/null
+          export OBJDUMP=$(command -v llvm-objdump || ls /usr/bin/llvm-objdump-* | sort -V | tail -n 1)
+          chmod +x artifacts/kompoz-tool/kompoz
+          mkdir stage
+          for t in artifacts/stage-*/*.tar; do tar -C stage -xf "$t"; done
+          find stage -maxdepth 2
+          partial=
+          [ "${{ needs.linux.result }}${{ needs.wpewebkit.result }}${{ needs.windows-prebuilt.result }}${{ needs.vulkan-loader.result }}" = successsuccesssuccesssuccess ] || partial=--partial
+          [ "${{ contains(github.event.head_commit.message, '[only') }}" = false ] || partial=--partial
+          bash packages/assemble.sh artifacts/kompoz-tool/kompoz stage repository $partial
+          ls -la repository
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages-repository
+          path: repository
+          retention-days: 14
+
+  # The Linux packages used from a store on Ubuntu 24.04 (built on Debian 12).
+  verify:
+    needs: [assemble]
+    if: ${{ !cancelled() && needs.assemble.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-gnu, runner: ubuntu-24.04 }
+          - { target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages-repository
+          path: repository
+      - uses: actions/download-artifact@v4
+        with:
+          name: kompoz-tool
+          path: tool
+      - name: Use them from the store
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends libglib2.0-dev glib-networking \
+            libva2 libva-drm2 libva-x11-2 libva-wayland2 libpulse0 libasound2t64 libpipewire-0.3-0t64 libegl1 libgles2 \
+            libgbm1 libdrm2 libwayland-client0 libwayland-egl1 libxkbcommon0 libfontconfig1 libfreetype6 libepoxy0
+          chmod +x tool/kompoz
+          if [ "$(uname -m)" != x86_64 ]; then
+            curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
+            . "$HOME/.cargo/env"
+            cargo build --release -p kompoz-tool
+            cp target/release/kompoz tool/kompoz
+          fi
+          names=$(python3 -c "import json,sys; print(' '.join(p['name'] for p in json.load(open('repository/index.json'))['packages'] if any(a['target']==sys.argv[1] for a in p['archives'])))" ${{ matrix.target }})
+          bash packages/verify-linux.sh tool/kompoz repository ${{ matrix.target }} $names

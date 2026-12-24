@@ -53,6 +53,7 @@ mod windows;
 
 pub(crate) use app::App;
 pub use app::Which;
+pub(crate) use macos::host_target;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 

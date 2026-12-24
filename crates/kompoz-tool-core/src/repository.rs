@@ -297,7 +297,7 @@ pub fn needed_by(library: &str, target: &str) -> Vec<String> {
     let os = target_os(target);
     let names: &[&str] = match (library, os) {
         ("media", "linux") => &["gstreamer-core", "gstreamer-base", "gstreamer-good"],
-        ("webview", "linux") => &["wpewebkit", "wpebackend-fdo"],
+        ("webview", "linux") => &["wpewebkit"],
         ("mpv", "linux" | "windows") => &["libmpv"],
         ("core", "windows") => &["lavapipe", "vulkan-loader"],
         _ => &[],
@@ -443,15 +443,19 @@ pub fn install(
             }
         }
         let q = json::quote;
+        // (the archive's own license, its target's: one package's targets may differ, the index says all of theirs)
+        let license = said.get("license").as_str().filter(|l| !l.is_empty()).unwrap_or(&p.license).to_string();
         let record = format!(
-            "{{\"name\":{},\"version\":{},\"revision\":{},\"target\":{},\"license\":{},\"sha256\":{},\"from\":{}}}\n",
+            "{{\"name\":{},\"version\":{},\"revision\":{},\"target\":{},\"license\":{},\"sha256\":{},\"from\":{},\
+             \"depends\":[{}]}}\n",
             q(&p.name),
             q(&p.version),
             p.revision,
             q(target),
-            q(&p.license),
+            q(&license),
             q(&archive.sha256),
-            q(&repository.describe())
+            q(&repository.describe()),
+            p.depends.iter().map(|d| q(d)).collect::<Vec<_>>().join(",")
         );
         std::fs::write(partial.join(INSTALLED_FILE), record).map_err(|e| format!("{}: {e}", partial.display()))?;
         let old = store.join(target).join(format!(".{}.old", p.name));
@@ -925,7 +929,7 @@ mod tests {
         );
         assert!(needed_by("media", "aarch64-linux-android").is_empty());
         assert_eq!(needed_by("core", "x86_64-pc-windows-msvc"), ["lavapipe", "vulkan-loader"]);
-        assert_eq!(needed_by("webview", "aarch64-unknown-linux-gnu"), ["wpewebkit", "wpebackend-fdo"]);
+        assert_eq!(needed_by("webview", "aarch64-unknown-linux-gnu"), ["wpewebkit"]);
         assert_eq!(target_os("wasm32-unknown-unknown"), "web");
     }
 }

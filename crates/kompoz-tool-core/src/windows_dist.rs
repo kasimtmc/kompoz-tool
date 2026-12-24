@@ -27,16 +27,19 @@
 //!
 //! Nothing is downloaded: mesa-dist-win's archive (`mesa3d-<version>-release-msvc.7z`, extracted) and a loader
 //! (`vulkan-1.dll`, from LunarG's Vulkan SDK or its runtime) are given by path (`--lavapipe`/`KOMPOZ_LAVAPIPE`,
-//! `--vulkan-loader`/`KOMPOZ_VULKAN_LOADER`); CI downloads and caches them. `--no-software-driver` makes a folder
-//! without them (the program then needs the computer's Vulkan).
+//! `--vulkan-loader`/`KOMPOZ_VULKAN_LOADER`), else taken from the prebuilt packages installed for the target
+//! (repository.rs: `lavapipe`'s `bin/vulkan_lvp.dll` and `bin/lvp_icd.x86_64.json`, `vulkan-loader`'s
+//! `bin/vulkan-1.dll`, their licence files shipped too); CI downloads and caches them. `--no-software-driver` makes
+//! a folder without them (the program then needs the computer's Vulkan).
 //!
 //! (stage 19) libmpv: kompoz-mpv loads `libmpv-2.dll` (or `mpv-2.dll`) at run time, and Windows looks for it
 //! beside the program first. Where the program loads it (its name is in the program only where kompoz-mpv's player
 //! is: the linker drops what nothing calls; `--needs-mpv`/`--no-mpv` override, as `kompoz package`'s manifest
 //! `mpv = true`/`false` does), the file is given by path (`--mpv <libmpv-2.dll or its folder>`/`KOMPOZ_MPV_WINDOWS`:
 //! shinchiro's mpv-winbuild-cmake's `mpv-dev-x86_64-*.7z`, extracted) and copied beside the program with its
-//! license notice (that build is GPL-2.0-or-later: mpv's and FFmpeg's GPL parts). `--no-mpv` makes a folder without
-//! it (the app's mpv player then says mpv isn't there).
+//! license notice (that build is GPL-2.0-or-later: mpv's and FFmpeg's GPL parts); else the installed `libmpv`
+//! package's `bin/` (mpv's own LGPL build, LGPL-3.0-or-later) with that package's licence files. `--no-mpv` makes a
+//! folder without it (the app's mpv player then says mpv isn't there).
 //!
 //! The program is built with `--target` (default: this Windows host's, else `x86_64-pc-windows-gnu`) and
 //! `--profile` (default `release`); for MSVC with the C runtime linked in (`+crt-static`: no Visual C++
@@ -191,7 +194,8 @@ fn parse_options(args: &[&str]) -> Result<Options, String> {
     // (else the prebuilt packages installed for the target: repository.rs)
     let target = o.target.clone().unwrap_or_else(default_target);
     let installed = |name: &str| crate::repository::installed_path(name, &target);
-    o.lavapipe = o.lavapipe.or_else(|| env_path("KOMPOZ_LAVAPIPE")).or_else(|| installed("lavapipe"));
+    o.lavapipe =
+        o.lavapipe.or_else(|| env_path("KOMPOZ_LAVAPIPE")).or_else(|| installed("lavapipe").map(|d| d.join("bin")));
     o.vulkan_loader = o
         .vulkan_loader
         .or_else(|| env_path("KOMPOZ_VULKAN_LOADER"))
@@ -314,7 +318,7 @@ pub fn run(cwd: &Path, args: &[&str]) -> Result<(), String> {
         check_machine(&loader, pe::parse(&bytes).map_err(|e| format!("{}: {e}", loader.display()))?.machine, machine)?;
         copy(&loader, &out.join("vulkan-1.dll"))?;
         shipped_binaries.push(out.join("vulkan-1.dll"));
-        shipped_driver = Some((api_version, lavapipe.to_path_buf()));
+        shipped_driver = Some((api_version, lavapipe.to_path_buf(), loader.clone()));
     }
 
     // libmpv, beside the program (Windows looks there first), with the DLLs beside it that it imports.
@@ -325,7 +329,7 @@ pub fn run(cwd: &Path, args: &[&str]) -> Result<(), String> {
         copy_with_imports(&library, &out, machine, &mut shipped_binaries)?;
         let name = library.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         println!("windows-dist: the program plays with libmpv: {} shipped as {name}", library.display());
-        shipped_mpv = Some((name, given.to_path_buf()));
+        shipped_mpv = Some((name, given.to_path_buf(), from_package(given, "libmpv")));
     }
 
     // No compiler runtime that isn't shipped.
@@ -360,7 +364,7 @@ pub fn run(cwd: &Path, args: &[&str]) -> Result<(), String> {
     for (name, text) in crate::licenses::framework_notices(root, manifest)? {
         write(licenses.join("KompozR").join(format!("{name}.txt")), &text)?;
     }
-    if let Some((_, mesa_dir)) = &shipped_driver {
+    if let Some((_, mesa_dir, loader)) = &shipped_driver {
         write(licenses.join("lavapipe").join("mesa.txt"), MESA)?;
         write(licenses.join("lavapipe").join("Apache-2.0-WITH-LLVM-exception.txt"), APACHE_2_0_LLVM)?;
         write(licenses.join("lavapipe").join("zlib.txt"), ZLIB)?;
@@ -372,9 +376,19 @@ pub fn run(cwd: &Path, args: &[&str]) -> Result<(), String> {
         }
         write(licenses.join("vulkan-loader").join("vulkan-loader.txt"), VULKAN_LOADER)?;
         write(licenses.join("vulkan-loader").join("Apache-2.0.txt"), APACHE_2_0)?;
+        // (a prebuilt package's own licence files, where they come from one: repository.rs)
+        for (given, name) in [(mesa_dir, "lavapipe"), (loader, "vulkan-loader")] {
+            if let Some((texts, _)) = from_package(given, name) {
+                copy_tree(&texts, &licenses.join(name).join("package"))?;
+            }
+        }
     }
-    if let Some((_, given)) = &shipped_mpv {
-        write(licenses.join("mpv").join("libmpv.txt"), LIBMPV)?;
+    if let Some((_, given, package)) = &shipped_mpv {
+        match package {
+            // (the prebuilt package's licence texts, which say what its build is)
+            Some((texts, _)) => copy_tree(texts, &licenses.join("mpv"))?,
+            None => write(licenses.join("mpv").join("libmpv.txt"), LIBMPV)?,
+        }
         // (and whatever license files the folder given has at its top)
         if given.is_dir() {
             for file in license_files(given) {
@@ -391,8 +405,14 @@ pub fn run(cwd: &Path, args: &[&str]) -> Result<(), String> {
     let crates = crate_licenses(&cargo, root, manifest, &o.package, &target, &licenses.join("crates"))?;
 
     // What is in the folder.
-    let shipped_mpv = shipped_mpv.as_ref().map(|(name, _)| name.as_str());
-    let notice = notice_text(&o, &version, shipped_driver.as_ref().map(|(v, _)| v.as_str()), shipped_mpv, &crates);
+    let notice = notice_text(
+        &o,
+        &version,
+        shipped_driver.as_ref().map(|(v, _, _)| v.as_str()),
+        shipped_mpv.as_ref().map(|(name, _, package)| (name.as_str(), package.as_ref().map(|(_, l)| l.as_str()))),
+        &crates,
+    );
+    let shipped_mpv = shipped_mpv.as_ref().map(|(name, _, _)| name.as_str());
     std::fs::write(out.join("NOTICE.txt"), notice.replace('\n', "\r\n")).map_err(|e| format!("NOTICE.txt: {e}"))?;
     std::fs::write(
         out.join("README.txt"),
@@ -616,6 +636,20 @@ fn copy_with_imports(library: &Path, out: &Path, machine: u16, shipped: &mut Vec
 }
 
 /// The license files at the top of `dir` and in its `licenses` folder (its patent licenses among them).
+/// The prebuilt package (repository.rs) a path given is in (`<store>/<target>/<name>/bin[/<file>]`): its licence
+/// files' folder (`share/licenses/<name>/`) and its licence, where it is one.
+fn from_package(path: &Path, name: &str) -> Option<(PathBuf, String)> {
+    let dir = path.ancestors().take(3).find(|d| d.join(crate::repository::INSTALLED_FILE).is_file())?;
+    let read = |file: &str| crate::json::parse(&std::fs::read_to_string(dir.join(file)).ok()?).ok();
+    let texts = dir.join("share").join("licenses").join(name);
+    // (the archive's own word for its target first: libmpv's Windows build is LGPL-3.0-or-later alone, where the
+    // index says the license of every target's)
+    let license = [crate::repository::PACKAGE_FILE, crate::repository::INSTALLED_FILE]
+        .iter()
+        .find_map(|f| read(f).and_then(|j| j.get("license").as_str().map(String::from)))?;
+    texts.is_dir().then_some((texts, license))
+}
+
 fn license_files(dir: &Path) -> Vec<PathBuf> {
     let (mut files, patents) = crate::licenses::license_files(dir);
     files.extend(patents);
@@ -681,7 +715,7 @@ fn notice_text(
     o: &Options,
     version: &str,
     lavapipe: Option<&str>,
-    mpv: Option<&str>,
+    mpv: Option<(&str, Option<&str>)>,
     crates: &[crate::licenses::CrateLicense],
 ) -> String {
     let mut t = format!(
@@ -697,11 +731,17 @@ fn notice_text(
              vulkan-1.dll: Khronos' Vulkan loader, Apache License 2.0: licenses/vulkan-loader/.\n"
         ));
     }
-    if let Some(name) = mpv {
-        t.push_str(&format!(
+    match mpv {
+        Some((name, Some(license))) => t.push_str(&format!(
+            "\n{name}: mpv's library (https://mpv.io) with FFmpeg and the other libraries its build links in, as \
+             the prebuilt package libmpv has it, {license}: licenses/mpv/ (its licence texts, what is linked in and \
+             where the source is).\n"
+        )),
+        Some((name, None)) => t.push_str(&format!(
             "\n{name}: mpv's library (https://mpv.io) with FFmpeg and the other libraries its build links in, GNU \
              General Public License version 2 or later: licenses/mpv/libmpv.txt (with where its source is).\n"
-        ));
+        )),
+        None => {}
     }
     if !o.licenses.is_empty() {
         t.push_str(&format!("\nThe program's own: licenses/{}/.\n", o.package));
@@ -808,9 +848,39 @@ mod tests {
         let left_out = readme_text(&o, "1.0", false, true, None);
         assert!(left_out.contains("where mpv's library is put beside it"));
         assert!(!readme_text(&o, "1.0", false, false, None).contains("mpv"));
-        let notice = notice_text(&o, "1.0", None, Some("libmpv-2.dll"), &[]);
+        let notice = notice_text(&o, "1.0", None, Some(("libmpv-2.dll", None)), &[]);
         assert!(notice.contains("licenses/mpv/libmpv.txt") && notice.contains("version 2 or later"));
+        let packaged = notice_text(&o, "1.0", None, Some(("libmpv-2.dll", Some("LGPL-3.0-or-later"))), &[]);
+        assert!(packaged.contains("LGPL-3.0-or-later: licenses/mpv/") && !packaged.contains("version 2 or later"));
         assert!(!notice_text(&o, "1.0", None, None, &[]).contains("mpv"));
+    }
+
+    #[test]
+    fn a_prebuilt_package_gives_its_licence_files() {
+        let store = std::env::temp_dir().join(format!("kompoz-windows-dist-package-{}", std::process::id()));
+        let package = store.join("x86_64-pc-windows-gnu/libmpv");
+        std::fs::create_dir_all(package.join("bin")).unwrap();
+        std::fs::create_dir_all(package.join("share/licenses/libmpv")).unwrap();
+        std::fs::write(package.join("bin/libmpv-2.dll"), "dll").unwrap();
+        std::fs::write(
+            package.join(crate::repository::INSTALLED_FILE),
+            r#"{"name":"libmpv","license":"LGPL-2.1-or-later AND LGPL-3.0-or-later"}"#,
+        )
+        .unwrap();
+        // (the archive's own record, its target's license, over the index's of every target)
+        std::fs::write(
+            package.join(crate::repository::PACKAGE_FILE),
+            r#"{"name":"libmpv","license":"LGPL-3.0-or-later"}"#,
+        )
+        .unwrap();
+        let found = from_package(&package.join("bin"), "libmpv");
+        assert_eq!(found, Some((package.join("share/licenses/libmpv"), "LGPL-3.0-or-later".to_string())));
+        assert_eq!(
+            from_package(&package.join("bin/libmpv-2.dll"), "libmpv").map(|f| f.1).as_deref(),
+            Some("LGPL-3.0-or-later")
+        );
+        assert_eq!(from_package(&store, "libmpv"), None);
+        std::fs::remove_dir_all(&store).unwrap();
     }
 
     #[test]

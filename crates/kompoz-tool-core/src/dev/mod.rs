@@ -331,6 +331,52 @@ fn runnable(built: &Path, dir: &Path, n: u32) -> Result<PathBuf, String> {
     Ok(copy)
 }
 
+/// On Linux, the environment that has the app load the store's prebuilt packages its KompozR libraries need
+/// (crate::prebuilt: GStreamer's, WPE WebKit, libmpv), GStreamer's registry in the session's folder; the packages
+/// that aren't installed said (the app uses the system's). None elsewhere, or where the app's libraries can't be read.
+fn prebuilt_env(app: &AppCrate, dir: &Path) -> Vec<(&'static str, String)> {
+    if !cfg!(target_os = "linux") {
+        return Vec::new();
+    }
+    let linked = crate::package::host_target().and_then(|target| {
+        crate::linked::linked(&app.workspace, app.manifest.as_deref(), &app.package, &target).map(|l| (l, target))
+    });
+    let (linked, target) = match linked {
+        Ok(found) => found,
+        Err(e) => {
+            println!("dev: the app's KompozR libraries weren't read ({e}): the store's prebuilt packages aren't used");
+            return Vec::new();
+        }
+    };
+    let (found, missing) = crate::prebuilt::linux_packages(&linked.libraries(), &target);
+    for name in &missing {
+        println!("dev: the prebuilt package {name} isn't installed for {target}: the app uses the system's");
+    }
+    if !found.is_empty() {
+        let names: Vec<&str> = found.iter().map(|(n, _)| n.as_str()).collect();
+        println!("dev: the app runs with the store's prebuilt packages: {}", names.join(", "));
+    }
+    dev_env(&found, dir)
+}
+
+/// The session's environment of the prebuilt `packages` (its names as `Running::start` takes them).
+pub(crate) fn dev_env(packages: &[(String, PathBuf)], dir: &Path) -> Vec<(&'static str, String)> {
+    let inherited = std::env::var("LD_LIBRARY_PATH").ok();
+    crate::prebuilt::linux_env(packages, &dir.join("gstreamer-1.0-registry.bin"), inherited.as_deref())
+        .into_iter()
+        .filter_map(|(name, value)| {
+            let name: &'static str = match name.as_str() {
+                "LD_LIBRARY_PATH" => "LD_LIBRARY_PATH",
+                "GST_PLUGIN_SYSTEM_PATH_1_0" => "GST_PLUGIN_SYSTEM_PATH_1_0",
+                "GST_PLUGIN_SCANNER_1_0" => "GST_PLUGIN_SCANNER_1_0",
+                "GST_REGISTRY_1_0" => "GST_REGISTRY_1_0",
+                _ => return None,
+            };
+            Some((name, value))
+        })
+        .collect()
+}
+
 /// The app's environment in a session: its saved state's and its windows' files.
 pub fn session_env(dir: &Path, headless: bool) -> Vec<(&'static str, String)> {
     let mut env = vec![
@@ -346,7 +392,8 @@ pub fn session_env(dir: &Path, headless: bool) -> Vec<(&'static str, String)> {
 fn desktop_session(app_crate: &AppCrate, o: &Options) -> Result<(), String> {
     let package = app_crate.package.clone();
     let dir = session_dir(app_crate)?;
-    let env = session_env(&dir, o.headless);
+    let mut env = session_env(&dir, o.headless);
+    env.extend(prebuilt_env(app_crate, &dir));
     let changes = start_watching(app_crate, o, &[])?;
     let mut app: Option<Running> = None;
     let mut starts = 0u32;
@@ -712,6 +759,33 @@ mod tests {
             assert!(Instant::now() < until, "the new JavaScript wasn't served after the rebuild (build {since})");
         }
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The store's prebuilt packages in a session's environment: the app started with it sees their libraries,
+    /// GStreamer's plugins and scanner, and a registry in the session's folder.
+    #[cfg(unix)]
+    #[test]
+    fn the_app_runs_with_the_prebuilt_packages_environment() {
+        let dir = std::env::temp_dir().join(format!("kompoz-dev-prebuilt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let core = dir.join("store/gstreamer-core");
+        std::fs::create_dir_all(core.join("lib/gstreamer-1.0")).unwrap();
+        std::fs::create_dir_all(core.join("libexec/gstreamer-1.0")).unwrap();
+        std::fs::write(core.join("libexec/gstreamer-1.0/gst-plugin-scanner"), "").unwrap();
+        let mut env = session_env(&dir, true);
+        env.extend(dev_env(&[("gstreamer-core".to_string(), core.clone())], &dir));
+        let script = "read line; echo \"$LD_LIBRARY_PATH|$GST_PLUGIN_SYSTEM_PATH_1_0|$GST_PLUGIN_SCANNER_1_0|\
+                      $GST_REGISTRY_1_0\" > \"$KOMPOZ_STATE_FILE\"";
+        let app = Running::start(Path::new("/bin/sh"), &["-c".to_string(), script.to_string()], &env).unwrap();
+        assert!(app.stop(Duration::from_secs(10)).unwrap().success());
+        let seen = std::fs::read_to_string(dir.join("state")).unwrap();
+        let parts: Vec<&str> = seen.trim().split('|').collect();
+        let c = core.to_string_lossy();
+        assert!(parts[0] == format!("{c}/lib") || parts[0].starts_with(&format!("{c}/lib:")), "{seen}");
+        assert_eq!(parts[1], format!("{c}/lib/gstreamer-1.0"));
+        assert_eq!(parts[2], format!("{c}/libexec/gstreamer-1.0/gst-plugin-scanner"));
+        assert_eq!(parts[3], dir.join("gstreamer-1.0-registry.bin").to_string_lossy());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The app's side of a restart, with a stand-in for an app (a shell that saves what it was told at `quit`): ended
