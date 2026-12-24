@@ -76,7 +76,7 @@ fn new_apps_build_run_and_package() {
         for file in ["Cargo.toml", "Cargo.lock", "build.rs", "src/main.rs", "src/lib.rs", "icons/icon-256.png"] {
             assert!(dir.join(file).is_file(), "{name}: no {file}");
         }
-        assert_eq!(dir.join("src/app.kt").is_file(), syntax == "--kotlin");
+        assert_eq!(dir.join("src/app.kr").is_file(), syntax == "--kotlin");
         run(Command::new(env!("CARGO"))
             .current_dir(&dir)
             .env("CARGO_TARGET_DIR", &target)

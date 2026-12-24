@@ -51,7 +51,7 @@ fn commands_work_on_a_new_app() {
     let place_text = place.to_string_lossy().into_owned();
     kompoz(&place, &["new", "demo", "--framework", &framework, "--path", &place_text, "--android"], &store);
     let app = place.join("demo");
-    for file in ["Cargo.toml", "src/main.rs", "src/app.kt", "android/settings.gradle.kts", "README.md"] {
+    for file in ["Cargo.toml", "src/main.rs", "src/app.kr", "android/settings.gradle.kts", "README.md"] {
         assert!(app.join(file).is_file(), "no {file}");
     }
 

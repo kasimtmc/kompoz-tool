@@ -1,5 +1,5 @@
 //! `kompoz check [-p <package> | <dir>]… [-- <cargo check's arguments>…]`: each package's `cargo check` with
-//! rustc's errors and warnings on its Kotlin's lines (`.kt` files, `kompoz! { … }` blocks), printed as rustc prints
+//! rustc's errors and warnings on its Kotlin's lines (`.kr` files, `kompoz! { … }` blocks), printed as rustc prints
 //! them with the Kotlin's file:line:col and the Rust's place as a note. The work is kompoz-lsp's (`kompoz-lsp
 //! --check`: the language server's shadow project and its source map, the same mapping its diagnostics use), run
 //! here once per package (lsp.rs: which kompoz-lsp); the command fails when any package has errors.
