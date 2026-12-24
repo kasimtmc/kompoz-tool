@@ -66,7 +66,8 @@ Each command's own help: `kompoz <command> --help`.
 ## Compatibility metadata
 
 `kompoz doctor` and `kompoz add` read each KompozR package's metadata, as KompozR defines it (the tool uses
-KompozR's own reader, the `compat` module of `kompoz-api-index`):
+KompozR's own reader and its own check, the `compat` module of `kompoz-api-index` and its `compat::graph`, which
+KompozR's language server uses too: an editor shows on a Cargo.toml's dependency lines what `kompoz doctor` says):
 
 ```toml
 [package.metadata.kompoz]

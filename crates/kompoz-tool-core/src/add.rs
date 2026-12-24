@@ -106,20 +106,16 @@ pub struct Framework {
     /// The core's version in its graph.
     pub core_version: Option<String>,
     /// KompozR's tested set and compatibility matrix, where the app's KompozR has them (compat.rs).
-    pub set: Option<crate::compat::Set>,
-    pub matrix: Option<crate::compat::Matrix>,
+    pub tested: crate::compat::Tested,
 }
 
 impl Framework {
     /// The version of KompozR's `krate` that goes with the app's core: the newest the compatibility matrix has
-    /// tested with it, else the tested set's where the set is of that core.
+    /// tested with it, else the tested set's where the set is of that core (KompozR's own rule, which an editor's
+    /// quick fix on a dependency line sets too).
     pub fn tested_version(&self, krate: &str) -> Option<crate::compat::Version> {
         let core = crate::compat::version(self.core_version.as_deref()?).ok()?;
-        if let Some(v) = self.matrix.as_ref().and_then(|m| m.newest_for_core(krate, &core)) {
-            return Some(v.clone());
-        }
-        let set = self.set.as_ref().filter(|s| s.core.as_ref() == Some(&core))?;
-        set.krate(krate).map(|c| c.version.clone())
+        self.tested.version_for(krate, &core)
     }
 
     /// What `name` is for this app.
@@ -222,7 +218,7 @@ pub fn framework_of(manifest_text: &str, metadata: &Json) -> Result<Framework, S
             .map(|(_, p)| p)
     };
     // (what can't be read of them is `kompoz doctor`'s to say)
-    let (set, matrix) = crate::compat::tested(metadata, &mut Vec::new());
+    let tested = crate::compat::tested(metadata, &mut Vec::new());
     let features = match newest("kompoz").map(|p| p.get("features")) {
         Some(Json::Object(members)) => members.iter().map(|(k, v)| (k.clone(), v.strings())).collect(),
         _ => BTreeMap::new(),
@@ -233,8 +229,7 @@ pub fn framework_of(manifest_text: &str, metadata: &Json) -> Result<Framework, S
         umbrella,
         source,
         core_version: newest(crate::compat::CORE_CRATE).and_then(|p| p.get("version").as_str().map(String::from)),
-        set,
-        matrix,
+        tested,
     })
 }
 
@@ -750,8 +745,7 @@ kompoz-platform = { path = "../KompozR/crates/core/kompoz-platform", default-fea
             umbrella: true,
             source: None,
             core_version: Some("0.3.0".into()),
-            set: None,
-            matrix: None,
+            tested: crate::compat::Tested::default(),
         }
     }
 
@@ -823,14 +817,14 @@ kompoz-platform = { path = "../KompozR/crates/core/kompoz-platform", default-fea
         f.source = Some(InlineTable::new());
         assert_eq!(source_for(&f, "kompoz-media", Path::new("/a")).unwrap().to_string(), r#"{ version = "0.3" }"#);
         // (the version the matrix tested with the app's core, else the set's of that core)
-        f.matrix = Some(
+        f.tested.matrix = Some(
             crate::compat::Matrix::parse(
                 "kompoz-compat-matrix 1\ntested\tkompoz-media\t0.3.0\t0.3.0\ntested\tkompoz-media\t0.3.2\t0.3.0\n\
                  tested\tkompoz-media\t0.4.0\t0.4.0\n",
             )
             .unwrap(),
         );
-        f.set = Some(
+        f.tested.set = Some(
             crate::compat::Set::parse(
                 "kompoz-set 1\ncore\t0.3.0\ncrate\tkompoz-camera\t0.3.1\tlibrary\tcamera\t0.3.0\n",
             )

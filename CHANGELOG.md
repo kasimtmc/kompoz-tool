@@ -32,6 +32,10 @@ runs this tool.
   driver and Vulkan version, the media engines the system has (GStreamer, libmpv), the CPU and memory on Windows and
   macOS too, and in an app's folder the app's version, its KompozR and the KompozR libraries it links; `--run` keeps
   only the app's `KOMPOZ_INFO` lines; `--json` gives the block as JSON.
+- The compatibility check itself is KompozR's (`kompoz-api-index`'s `compat::graph`: the packages of a graph, the
+  problems with what to do, the report as text and JSON, the version that goes with a core), which the tool's
+  `compat` module re-exports: KompozR's language server marks the same problems on a Cargo.toml's dependency lines
+  with the same words, and its quick fix writes the version `kompoz add` chooses. The tool has no copy of the rule.
 - Compatibility follows KompozR's own scheme (stage 20), read by KompozR's reader (`kompoz-api-index`'s `compat`
   module, a Git dependency until KompozR is on crates.io):
   - `[package.metadata.kompoz]`'s `part` (core, library, tool) and `core`
