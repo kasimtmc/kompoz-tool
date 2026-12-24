@@ -415,6 +415,29 @@ pub fn report(app: Option<&AppCrate>) -> Report {
     Report { checks, compat }
 }
 
+/// The warning of a table of libraries newer than this tool's reader (a newer minor of its format): what was left
+/// out, and that updating the tool reads it.
+fn newer_table(table: &crate::libraries::Table) -> Option<Check> {
+    if table.skipped.is_empty() {
+        return None;
+    }
+    let kinds: std::collections::BTreeSet<&str> = table.skipped.iter().map(|s| s.kind.as_str()).collect();
+    Some(check(
+        "app",
+        "KompozR's table of libraries",
+        State::Warning,
+        format!(
+            "its format is {}, this tool reads {}: {} record(s) it doesn't know were left out (`{}`): update the tool \
+             (`cargo install kompoz-tool`)",
+            table.format,
+            crate::libraries::FORMAT,
+            table.skipped.len(),
+            kinds.into_iter().collect::<Vec<_>>().join("`, `"),
+        ),
+        None,
+    ))
+}
+
 /// The app's own checks: its packages' compatibility, its libraries' Android project and prebuilt packages.
 fn app_checks(app: &AppCrate, host: &str) -> Result<(Vec<Check>, crate::compat::Report), String> {
     let manifest = app.manifest.clone().unwrap_or_else(|| app.dir.join("Cargo.toml"));
@@ -451,6 +474,12 @@ fn app_checks(app: &AppCrate, host: &str) -> Result<(Vec<Check>, crate::compat::
             format!("the app's core is {core}; this tool knows KompozR {SUPPORTED_FRAMEWORK}: update the tool (`cargo install kompoz-tool`)"),
             None,
         ));
+    }
+    // (the app's KompozR's table of libraries is of a newer minor of its format: read, without the records this tool
+    // doesn't know)
+    let table = crate::linked::umbrella_table(&metadata)?;
+    if let Some(check) = newer_table(&table) {
+        checks.push(check);
     }
     let linked = crate::linked::linked(&app.workspace, Some(&manifest), &app.package, host)?;
     for library in linked.libraries() {
@@ -1040,6 +1069,23 @@ pub fn run(cwd: &Path, args: &[&str]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_newer_tables_left_out_records_are_a_warning() {
+        use crate::libraries::{Mode, Table};
+        let table = |text: &str| Table::parse(text, "libraries.txt", Mode::Reader).unwrap();
+        assert!(newer_table(&table("format 1.1\nlibrary core - kompoz_ui\n")).is_none());
+        assert!(newer_table(&table("library core - kompoz_ui\n")).is_none(), "KompozR 0.4.0's table");
+        let newer = table("format 1.9\nlibrary core - kompoz_ui\nalias A B\nalias C D\nrenamed E\n");
+        let check = newer_table(&newer).unwrap();
+        assert!(matches!(check.state, State::Warning));
+        assert!(check.detail.starts_with("its format is 1.9, this tool reads "), "{}", check.detail);
+        assert!(
+            check.detail.contains("3 record(s)") && check.detail.contains("(`alias`, `renamed`)"),
+            "{}",
+            check.detail
+        );
+    }
 
     #[test]
     fn parts_install_by_their_commands() {

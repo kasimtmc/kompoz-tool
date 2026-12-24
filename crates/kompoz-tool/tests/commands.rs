@@ -11,7 +11,7 @@ use std::process::{Command, Output};
 fn checkout() -> Option<PathBuf> {
     let named = std::env::var_os("KOMPOZR_SOURCE").filter(|v| !v.is_empty()).map(PathBuf::from);
     let beside = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../KompozR");
-    named.or(Some(beside)).filter(|d| d.join("crates/core/kompoz/libraries.txt").is_file())
+    named.or(Some(beside)).filter(|d| d.join(kompoz_tool_core::libraries::PATH).is_file())
 }
 
 fn kompoz(dir: &Path, args: &[&str], store: &Path) -> Output {

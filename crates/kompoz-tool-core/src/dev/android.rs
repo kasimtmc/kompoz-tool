@@ -198,7 +198,7 @@ fn without_gradle(
 ) -> Result<PathBuf, String> {
     println!(
         "dev: building the APK ({abi}) without Gradle, KompozR's Android bridges {} ({})…",
-        bridges.kompozr,
+        bridges.index.kompozr,
         bridges.dir.display()
     );
     let work = app_crate.target_dir.join("kompoz/android-dev").join(&app.package);
@@ -284,13 +284,12 @@ pub(super) fn session(app_crate: &AppCrate, o: &Options) -> Result<(), String> {
         return Err(format!("dev: the device's ABI {abi:?} has no Rust target"));
     }
     // (the Android project, and the Android modules of the KompozR crates the app links: their Kotlin)
-    let modules = crate::linked::linked(
+    let modules = crate::linked::android_modules(&crate::linked::linked(
         &app_crate.workspace,
         app_crate.manifest.as_deref(),
         &app_crate.package,
         crate::linked::ANDROID_TARGET,
-    )?
-    .android_modules();
+    )?);
     let mut watched = vec![app.project.clone()];
     watched.extend(modules.iter().map(|m| m.dir.clone()));
     let how = How { gradle: o.gradle, bridges: bridges::find(o.bridges.as_deref()), modules };
@@ -411,7 +410,7 @@ mod tests {
         assert_eq!(app.project, place.join("target/kompoz/android/my-app/android"));
         std::fs::remove_file(app.project.join("gradlew")).unwrap();
         let read = Bridges::read(&found).unwrap();
-        let platform = read.modules.iter().find(|m| m.krate == "kompoz-platform").unwrap();
+        let platform = read.index.module("kompoz-platform").unwrap();
         // (KompozR without its sources in the graph: the bridges' version alone checked)
         let modules = vec![AndroidModule {
             krate: "kompoz-platform".into(),
@@ -459,14 +458,14 @@ mod tests {
         let manifest = PathBuf::from(std::env::var_os("KOMPOZ_DEV_ANDROID_APP").expect("KOMPOZ_DEV_ANDROID_APP"));
         let app_crate = AppCrate::find(None, Some(&manifest), Path::new(".")).unwrap();
         let app = AndroidApp::of_crate(&app_crate).unwrap();
-        let modules = crate::linked::linked(
+        let linked = crate::linked::linked(
             &app_crate.workspace,
             app_crate.manifest.as_deref(),
             &app_crate.package,
             crate::linked::ANDROID_TARGET,
         )
-        .unwrap()
-        .android_modules();
+        .unwrap();
+        let modules = crate::linked::android_modules(&linked);
         println!("modules: {:?}", modules.iter().map(|m| &m.krate).collect::<Vec<_>>());
         let how = How { gradle: Some(false), bridges: bridges::find(None), modules };
         let apk = built_apk(&app_crate, &app, "x86_64", &how).unwrap();

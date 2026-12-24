@@ -13,12 +13,16 @@ rust-version = "1.95"
 [workspace.dependencies]
 kompoz-tool-core = { path = "crates/kompoz-tool-core", version = "0.1.0" }
 toml_edit = "0.25"
-# KompozR's versions, its tested set and compatibility matrix as KompozR itself reads them (the `compat` module of
-# KompozR's API index: std-only). THE "PUBLISHED OR NOT" SWITCH (as `framework::PUBLISHED`): until KompozR's crates
-# are on crates.io, its Git repository at a revision of stage 20's; once they are, `kompoz-api-index = "0.3"` (or the
-# release that has `compat`). Built offline, the revision must be in cargo's Git cache already (a `[patch]` doesn't
+# KompozR's own model and parser of each of its files the tool reads (KompozR's API index, std-only): the versions,
+# the tested set and the compatibility matrix (`compat`), the umbrella's table of libraries (`libraries`), the crates
+# of an app's build (`linked`), the prebuilt Android bridges' index and sources' hash (`bridges`). The tool keeps no
+# copy of any of them: a new kind of record in one of KompozR's files is read by taking a newer revision here, and
+# until then the tool leaves it out (a reader of the file's format version; see the README).
+# THE "PUBLISHED OR NOT" SWITCH (as `framework::PUBLISHED`): until KompozR's crates are on crates.io, its Git
+# repository at a revision of stage 20's; once they are, the first release of `kompoz-api-index` that has these
+# modules (one after 0.4.0). Built offline, the revision must be in cargo's Git cache already (a `[patch]` doesn't
 # spare it: cargo still reads the Git source it patches).
-kompoz-api-index = { git = "https://github.com/kasimtmc/KompozR", rev = "4f03c22b202896c936856ef304b4d244236dc18d" }
+kompoz-api-index = { git = "https://github.com/kasimtmc/KompozR", rev = "0c892264914e3998f5c56e89e990c0bc29d2eeb3" }
 
 [workspace.lints.clippy]
 # Closures read plainly as they are.

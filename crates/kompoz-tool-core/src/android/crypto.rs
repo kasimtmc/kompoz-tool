@@ -1,7 +1,7 @@
 //! The symmetric cryptography Android's key stores are locked with, and nothing more: SHA-1 (FIPS 180-4; JKS's
 //! key protector, PKCS #12's older MACs), HMAC (RFC 2104) over SHA-1 or SHA-256, PBKDF2 (RFC 8018) and AES (FIPS
 //! 197) in CBC mode with PKCS #7 padding — what a PKCS #12 file's PBES2 shrouds keys and certificates with (keytool's
-//! and Android Studio's since JDK 12). SHA-256 is the crate's (`crate::sha256`).
+//! and Android Studio's since JDK 12). SHA-256 is KompozR's (`crate::sha256`: kompoz-api-index's).
 
 /// A hash function of the two the key stores use.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

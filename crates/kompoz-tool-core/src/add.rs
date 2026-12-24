@@ -129,7 +129,7 @@ impl Framework {
             None => (name, None),
         };
         // (a library by its crate's name: the library's feature where the app has the umbrella)
-        let library_of_crate = self.table.library_of(&bare.replace('-', "_")).or_else(|| self.table.library_of(bare));
+        let library_of_crate = self.table.library_of(bare);
         let library = self.table.by_name(bare).or(library_of_crate);
         if self.umbrella {
             if version.is_none() && self.features.contains_key(bare) && bare != "default" {
@@ -480,7 +480,7 @@ fn platform_parts(
     manifest: &Path,
 ) -> Result<(BTreeSet<String>, BTreeSet<String>, BTreeSet<String>, BTreeSet<String>), String> {
     let android = crate::linked::linked(&app.workspace, Some(manifest), &app.package, crate::linked::ANDROID_TARGET)?;
-    let modules = android.android_modules();
+    let modules = crate::linked::android_modules(&android);
     let permissions = crate::linked::module_permissions(&modules)?;
     let web = crate::linked::linked(&app.workspace, Some(manifest), &app.package, crate::linked::WEB_TARGET)?;
     let web_modules = web.crates.iter().filter(|c| c.web_module.is_some()).map(|c| format!("{}.js", c.name)).collect();
@@ -743,6 +743,8 @@ kompoz-platform = { path = "../KompozR/crates/core/kompoz-platform", default-fea
             table: crate::libraries::Table::parse(
                 "library core - kompoz kompoz_runtime kompoz_platform\nlibrary material3 material3 kompoz_material3\n\
                  library media media kompoz_media\nlibrary video video kompoz_video\nlibrary camera camera kompoz_camera\n",
+                "libraries.txt",
+                crate::libraries::Mode::Reader,
             )
             .unwrap(),
             umbrella: true,

@@ -34,6 +34,15 @@ dependency graph (`cargo metadata` and `cargo tree`):
 
 So one tool works with any KompozR version an app uses, whether it comes from a path, Git or crates.io.
 
+The tool has no parser of its own for these files. It reads them with KompozR's own code, the std-only
+`kompoz-api-index` crate (`libraries` for the table, `linked` for the crates of an app's build, `bridges` for the
+prebuilt Android bridges' index, `compat` for the versions), pinned in the workspace's `Cargo.toml`. A file says
+its format's version in its first record (`format <major>.<minor>`), and the tool reads it as a *reader*:
+
+- a file of a newer minor is read, and the kinds of record this tool does not know are left out;
+- a file of a newer major is refused, and the error says to update the tool;
+- a table without the record is KompozR 0.4.0's (format 1.0).
+
 ## Commands
 
 | Command | What it does |

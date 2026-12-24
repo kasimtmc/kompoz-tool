@@ -12,6 +12,10 @@
 //! table (`libraries.txt` beside the app's `kompoz`'s manifest), else from the crate's own
 //! `[package.metadata.kompoz]` `part` (KompozR's versioning: each package says which library it is part of).
 //!
+//! That reading is KompozR's own, kompoz-api-index's `linked` (the graph, each crate's library and JavaScript) and
+//! `libraries` (the table): the tool has no copy of either. What is here is the tool's side: which table an app's
+//! graph has ([`umbrella_table`]) and the crates' Android modules.
+//!
 //! A crate's platform parts:
 //! - Android: its Gradle module, `android/` beside its manifest (kompoz-platform's is `:kompoz`, the others' their
 //!   crate's name, `:kompoz-camera`), with its manifest's permissions and components — merged into the app's only
@@ -23,35 +27,16 @@
 //!   WPE WebKit for the WebView, libmpv, polkit, a Flatpak's D-Bus names and devices).
 
 use crate::json::{self, Json};
-use std::collections::{BTreeMap, BTreeSet};
+use kompoz_api_index::libraries::{Mode, Table};
+pub(crate) use kompoz_api_index::linked::{ANDROID_TARGET, Graph, Linked, WEB_TARGET};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
-/// The target an Android app's graph is read for (its ABIs' graphs are the same: KompozR's crates choose by OS).
-pub(crate) const ANDROID_TARGET: &str = "aarch64-linux-android";
-/// The web's.
-pub(crate) const WEB_TARGET: &str = "wasm32-unknown-unknown";
 /// Which crates' Android modules an app includes (the Gradle settings' rule, said in their comment): a crate of the
 /// app's graph whose name starts with `kompoz` and whose folder has `android/build.gradle.kts`.
 pub(crate) const ANDROID_PREFIX: &str = "kompoz";
 /// The list the app's Gradle settings write (`<project>/build/kompozr-modules.txt`: a crate's name per line).
 pub(crate) const GRADLE_LIST: &str = "build/kompozr-modules.txt";
-
-/// A crate of the app's build.
-#[derive(Debug, Clone, PartialEq)]
-pub(crate) struct LinkedCrate {
-    /// Its package's name (`kompoz-media`).
-    pub name: String,
-    /// Its version (`0.3.0`).
-    pub version: String,
-    /// Its folder (its manifest's).
-    pub dir: PathBuf,
-    /// The KompozR library it is part of (the umbrella's table; `core` for the core's crates), if it is one's.
-    pub library: Option<String>,
-    /// Its JavaScript on the web (`[package.metadata.kompoz.web]`'s `module`, `files`), in its folder.
-    pub web_module: Option<PathBuf>,
-    pub web_files: Vec<PathBuf>,
-}
 
 /// A KompozR crate's Android module.
 #[derive(Debug, Clone, PartialEq)]
@@ -66,39 +51,21 @@ pub(crate) struct AndroidModule {
     pub dir: PathBuf,
 }
 
-/// The crates of an app's build for a target, in the order `cargo tree` meets them (the app first; a crate before
-/// those it links), each once.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub(crate) struct Linked {
-    pub crates: Vec<LinkedCrate>,
-}
-
-impl Linked {
-    /// The KompozR libraries among them (`core`, `media`, `camera`, …).
-    pub fn libraries(&self) -> BTreeSet<&str> {
-        self.crates.iter().filter_map(|c| c.library.as_deref()).collect()
-    }
-
-    pub fn has_library(&self, library: &str) -> bool {
-        self.crates.iter().any(|c| c.library.as_deref() == Some(library))
-    }
-
-    /// Their Android modules ([`ANDROID_PREFIX`]), by project path.
-    pub fn android_modules(&self) -> Vec<AndroidModule> {
-        let mut modules: Vec<AndroidModule> = self
-            .crates
-            .iter()
-            .filter(|c| c.name.starts_with(ANDROID_PREFIX) && c.dir.join("android/build.gradle.kts").is_file())
-            .map(|c| AndroidModule {
-                krate: c.name.clone(),
-                project: project_of(&c.name),
-                version: c.version.clone(),
-                dir: c.dir.join("android"),
-            })
-            .collect();
-        modules.sort_by(|a, b| a.project.cmp(&b.project));
-        modules
-    }
+/// The Android modules of an app's crates ([`ANDROID_PREFIX`]), by project path.
+pub(crate) fn android_modules(linked: &Linked) -> Vec<AndroidModule> {
+    let mut modules: Vec<AndroidModule> = linked
+        .crates
+        .iter()
+        .filter(|c| c.name.starts_with(ANDROID_PREFIX) && c.dir.join("android/build.gradle.kts").is_file())
+        .map(|c| AndroidModule {
+            krate: c.name.clone(),
+            project: project_of(&c.name),
+            version: c.version.clone(),
+            dir: c.dir.join("android"),
+        })
+        .collect();
+    modules.sort_by(|a, b| a.project.cmp(&b.project));
+    modules
 }
 
 /// A KompozR crate's Gradle project path: kompoz-platform's module is `:kompoz` (the one the libraries' modules
@@ -107,85 +74,32 @@ pub(crate) fn project_of(krate: &str) -> String {
     if krate == "kompoz-platform" { ":kompoz".to_string() } else { format!(":{krate}") }
 }
 
-/// The app's crates for `target`: `cargo tree` and `cargo metadata` run for the package (`manifest`: its own; else
-/// `package` of the workspace at `root`), the libraries from the table of the `kompoz` in its graph. (Not
-/// `--offline` here: cargo's own offline setting holds, as for every command's cargo.)
+/// The app's crates for `target` (kompoz-api-index's `linked`: `cargo tree` and `cargo metadata` run for the package
+/// — `manifest`: its own; else `package` of the workspace at `root` —), the libraries from the table of the `kompoz`
+/// in its graph.
 pub(crate) fn linked(root: &Path, manifest: Option<&Path>, package: &str, target: &str) -> Result<Linked, String> {
-    let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
-    let run = |command: &mut Command, what: &str| -> Result<String, String> {
-        let output = command.output().map_err(|e| format!("cargo {what}: {e}"))?;
-        if !output.status.success() {
-            return Err(format!("cargo {what}: {}", String::from_utf8_lossy(&output.stderr).trim()));
-        }
-        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
-    };
-    let tree = run(
-        crate::windows_dist::cargo_for(&cargo, root, manifest, "tree")
-            .args(["-p", package, "--target", target, "-e", "normal", "--prefix", "none", "--format", "{p}"]),
-        "tree",
-    )?;
-    let metadata = run(
-        crate::windows_dist::cargo_for(&cargo, root, manifest, "metadata").args([
-            "--format-version",
-            "1",
-            "--filter-platform",
-            target,
-        ]),
-        "metadata",
-    )?;
-    let metadata = json::parse(&metadata)?;
-    let table = umbrella_table(&metadata)?;
-    Ok(linked_of(&metadata, &tree, &table))
+    let graph = Graph::of(root, manifest, package, target)?;
+    let table = umbrella_table(&json::parse(&graph.metadata)?)?;
+    graph.linked(&table)
+}
+
+/// [`linked`] of cargo's two outputs already at hand: `cargo tree --prefix none --format {p}`'s lines and `cargo
+/// metadata`'s JSON.
+pub(crate) fn linked_of(metadata: &str, tree: &str, table: &Table) -> Result<Linked, String> {
+    Graph { tree: tree.to_string(), metadata: metadata.to_string() }.linked(table)
 }
 
 /// The libraries' table of the umbrella crate (`kompoz`) `cargo metadata` has, the newest where several are — or, an
 /// app depending on KompozR's crates directly, the umbrella's beside its core's crate where cargo has it
-/// (`compat::tested_dir`); an empty one where none is (a third-party library is then named by its crate).
-pub(crate) fn umbrella_table(metadata: &Json) -> Result<crate::libraries::Table, String> {
+/// (`compat::tested_dir`); an empty one where none is (a third-party library is then named by its crate). Read as a
+/// reader of the table's format: the table is the app's KompozR's, which may be newer than this tool (a newer
+/// minor's unknown records are left out, a newer major is the error saying to update the tool) or older (KompozR
+/// 0.4.0's table says no format).
+pub(crate) fn umbrella_table(metadata: &Json) -> Result<Table, String> {
     match crate::compat::tested_dir(metadata) {
-        Some(dir) if dir.join(crate::libraries::FILE).is_file() => crate::libraries::Table::of_umbrella(&dir),
-        _ => Ok(crate::libraries::Table::default()),
+        Some(dir) if dir.join(crate::libraries::FILE).is_file() => Table::of_umbrella(&dir, Mode::Reader),
+        _ => Ok(Table::default()),
     }
-}
-
-/// [`linked`] of `cargo tree --prefix none --format {p}`'s lines (`name vX.Y.Z (source)`, ` (*)` after one met
-/// again) and `cargo metadata`'s packages.
-pub(crate) fn linked_of(metadata: &Json, tree: &str, table: &crate::libraries::Table) -> Linked {
-    let packages: BTreeMap<(&str, &str), &Json> = metadata
-        .get("packages")
-        .as_array()
-        .iter()
-        .filter_map(|p| Some(((p.get("name").as_str()?, p.get("version").as_str()?), p)))
-        .collect();
-    let mut seen = BTreeSet::new();
-    let mut crates = Vec::new();
-    for line in tree.lines() {
-        let mut words = line.split_whitespace();
-        let (Some(name), Some(version)) = (words.next(), words.next()) else { continue };
-        let version = version.trim_start_matches('v');
-        if !seen.insert((name, version)) {
-            continue;
-        }
-        let Some(p) = packages.get(&(name, version)) else { continue };
-        let Some(dir) = p.get("manifest_path").as_str().map(Path::new).and_then(Path::parent) else { continue };
-        let web = p.get("metadata").get("kompoz").get("web");
-        crates.push(LinkedCrate {
-            name: name.to_string(),
-            version: version.to_string(),
-            dir: dir.to_path_buf(),
-            library: table
-                .library_of(&name.replace('-', "_"))
-                .map(|l| l.name.clone())
-                // (a library the table hasn't: a third-party one, named by its crate; `part` says only what it is)
-                .or_else(|| {
-                    matches!(p.get("metadata").get("kompoz").get("part").as_str(), Some("library" | "tool"))
-                        .then(|| name.to_string())
-                }),
-            web_module: web.get("module").as_str().map(|m| dir.join(m)),
-            web_files: web.get("files").strings().iter().map(|f| dir.join(f)).collect(),
-        });
-    }
-    Linked { crates }
 }
 
 /// Every KompozR crate with an Android module among the packages cargo resolved for the app's workspace (`cargo
@@ -254,8 +168,8 @@ pub(crate) fn module_permissions(modules: &[AndroidModule]) -> Result<BTreeSet<S
 mod tests {
     use super::*;
 
-    fn table(root: &Path) -> crate::libraries::Table {
-        crate::libraries::Table::parse(&std::fs::read_to_string(root.join(crate::libraries::TABLE)).unwrap()).unwrap()
+    fn table(root: &Path) -> Table {
+        Table::read(&root.join(crate::libraries::PATH), Mode::Reader).unwrap()
     }
 
     /// A graph of KompozR's own crates (their real folders, in the tests' checkout), as `cargo tree` and `cargo
@@ -285,8 +199,7 @@ mod tests {
         // (a registry crate: no KompozR library's)
         packages.push(r#"{"name":"libc","version":"0.2.1","id":"libc","manifest_path":"/r/libc/Cargo.toml"}"#.into());
         tree.push_str("libc v0.2.1\n");
-        let metadata = json::parse(&format!(r#"{{"packages":[{}]}}"#, packages.join(","))).unwrap();
-        linked_of(&metadata, &tree, &table(root))
+        linked_of(&format!(r#"{{"packages":[{}]}}"#, packages.join(",")), &tree, &table(root)).unwrap()
     }
 
     /// Every crate's folder of the checkout.
@@ -301,15 +214,12 @@ mod tests {
     /// A third-party library (`part = "library"`), which no table has: named by its crate.
     #[test]
     fn a_third_party_library_is_named_by_its_crate() {
-        let metadata = json::parse(
-            r#"{"packages":[{"name":"app","version":"0.1.0","manifest_path":"/a/Cargo.toml"},
+        let metadata = r#"{"packages":[{"name":"app","version":"0.1.0","manifest_path":"/a/Cargo.toml"},
             {"name":"kompoz-maps","version":"1.0.0","manifest_path":"/m/Cargo.toml",
-             "metadata":{"kompoz":{"part":"library","core":"0.3"}}}]}"#,
-        )
-        .unwrap();
-        let linked = linked_of(&metadata, "app v0.1.0\nkompoz-maps v1.0.0\n", &crate::libraries::Table::default());
+             "metadata":{"kompoz":{"part":"library","core":"0.3"}}}]}"#;
+        let linked = linked_of(metadata, "app v0.1.0\nkompoz-maps v1.0.0\n", &Table::default()).unwrap();
         assert_eq!(linked.libraries(), BTreeSet::from(["kompoz-maps"]));
-        assert!(umbrella_table(&metadata).unwrap().libraries.is_empty());
+        assert!(umbrella_table(&json::parse(metadata).unwrap()).unwrap().libraries.is_empty());
     }
 
     const CORE: &[&str] = &["kompoz-runtime", "kompoz-ui", "kompoz-foundation", "kompoz-platform", "kompoz-web"];
@@ -320,9 +230,9 @@ mod tests {
         let linked = fixture(&root, "counter", CORE);
         assert_eq!(linked.crates.len(), CORE.len() + 2, "each crate once");
         assert_eq!(linked.libraries(), BTreeSet::from(["core"]));
-        let modules: Vec<String> = linked.android_modules().into_iter().map(|m| m.project).collect();
+        let modules: Vec<String> = android_modules(&linked).into_iter().map(|m| m.project).collect();
         assert_eq!(modules, [":kompoz"]);
-        assert!(module_permissions(&linked.android_modules()).unwrap().is_empty());
+        assert!(module_permissions(&android_modules(&linked)).unwrap().is_empty());
         assert!(linked.crates.iter().all(|c| c.web_module.is_none()));
     }
 
@@ -332,7 +242,7 @@ mod tests {
         let Some(root) = crate::framework::checkout_for_tests() else { return };
         let linked = fixture(&root, "snap", &crates);
         assert_eq!(linked.libraries(), BTreeSet::from(["camera", "core"]));
-        let modules = linked.android_modules();
+        let modules = android_modules(&linked);
         assert_eq!(modules.iter().map(|m| m.project.as_str()).collect::<Vec<_>>(), [":kompoz", ":kompoz-camera"]);
         assert_eq!(module_permissions(&modules).unwrap(), BTreeSet::from(["android.permission.CAMERA".to_string()]));
     }
@@ -351,7 +261,7 @@ mod tests {
         let Some(root) = crate::framework::checkout_for_tests() else { return };
         let counter = linked(&root, None, "counter", ANDROID_TARGET).unwrap();
         assert_eq!(counter.libraries(), BTreeSet::from(["core"]));
-        assert_eq!(counter.android_modules().iter().map(|m| m.project.as_str()).collect::<Vec<_>>(), [":kompoz"]);
+        assert_eq!(android_modules(&counter).iter().map(|m| m.project.as_str()).collect::<Vec<_>>(), [":kompoz"]);
         let web = linked(&root, None, "counter", WEB_TARGET).unwrap();
         assert!(web.crates.iter().all(|c| c.web_module.is_none()), "{:?}", web.crates);
         // (every library with an Android module: the crates' android/ folders)
@@ -361,7 +271,7 @@ mod tests {
             .filter(|d| d.join("android/build.gradle.kts").is_file())
             .map(|d| project_of(&d.file_name().unwrap().to_string_lossy()))
             .collect();
-        let modules: BTreeSet<String> = showcase.android_modules().into_iter().map(|m| m.project).collect();
+        let modules: BTreeSet<String> = android_modules(&showcase).into_iter().map(|m| m.project).collect();
         assert_eq!(modules, all);
         let table = table(&root);
         let every: BTreeSet<&str> = table.libraries.iter().map(|l| l.name.as_str()).filter(|l| *l != "test").collect();

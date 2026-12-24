@@ -35,6 +35,16 @@ bağımlılık grafiğinden (`cargo metadata`, `cargo tree`) okur:
 Bu sayede tek bir araç, uygulamanın kullandığı her KompozR sürümüyle çalışır. KompozR'ın yoldan, Git'ten ya da
 crates.io'dan gelmesi fark etmez.
 
+Aracın bu dosyalar için kendi ayrıştırıcısı yoktur. Onları KompozR'ın kendi koduyla, yalnızca std kullanan
+`kompoz-api-index` crate'iyle okur (tablo için `libraries`, bir uygulamanın derlemesindeki crate'ler için `linked`,
+hazır Android köprülerinin dizini için `bridges`, sürümler için `compat`); bu crate çalışma alanının `Cargo.toml`
+dosyasında sabitlenmiştir. Bir dosya, biçiminin sürümünü ilk kaydında söyler (`format <ana>.<alt>`) ve araç onu
+*okuyucu* olarak okur:
+
+- daha yeni bir alt sürümün dosyası okunur, aracın bilmediği kayıt türleri atlanır;
+- daha yeni bir ana sürümün dosyası reddedilir ve hata aracın güncellenmesini söyler;
+- bu kaydı olmayan tablo KompozR 0.4.0'ınkidir (biçim 1.0).
+
 ## Komutlar
 
 - **`kompoz new <ad> [--kotlin | --rust] [--android] [--web] [--framework <kaynak>]`**: Yeni bir uygulama oluşturur.

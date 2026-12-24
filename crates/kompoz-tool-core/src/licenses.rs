@@ -143,7 +143,7 @@ pub fn collect(app: &AppCrate, target: &str) -> Result<Report, String> {
             .arg("{p}\t{l}\t{r}"),
         "tree",
     )?;
-    let metadata = json::parse(&run_cargo(
+    let metadata_text = run_cargo(
         crate::windows_dist::cargo_for(&cargo, &app.workspace, Some(&manifest), "metadata").args([
             "--format-version",
             "1",
@@ -151,7 +151,8 @@ pub fn collect(app: &AppCrate, target: &str) -> Result<Report, String> {
             target,
         ]),
         "metadata",
-    )?)?;
+    )?;
+    let metadata = json::parse(&metadata_text)?;
     let mut crates = crates_of(&tree, &metadata);
     // (the app itself first in the tree: its own line, not a dependency's)
     let own = crates.iter().position(|c| c.name == app.package);
@@ -162,7 +163,7 @@ pub fn collect(app: &AppCrate, target: &str) -> Result<Report, String> {
         }
         None => (String::new(), String::new()),
     };
-    let linked = crate::linked::linked_of(&metadata, &tree, &crate::linked::umbrella_table(&metadata)?);
+    let linked = crate::linked::linked_of(&metadata_text, &tree, &crate::linked::umbrella_table(&metadata)?)?;
     let libraries: BTreeSet<&str> = linked.libraries();
     let prebuilt =
         crate::repository::installed_for(target).into_iter().map(|p| (p.name, p.version, p.license)).collect();

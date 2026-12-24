@@ -118,7 +118,7 @@ pub(crate) fn way(
 /// sources (KompozR by path or Git, a checkout), of those sources.
 pub(crate) fn check_bridges(bridges: &Bridges, modules: &[crate::linked::AndroidModule]) -> Result<(), String> {
     for m in modules {
-        let b = bridges.modules.iter().find(|b| b.krate == m.krate).ok_or(format!(
+        let b = bridges.index.module(&m.krate).ok_or(format!(
             "the bridges in {} have no module {}",
             bridges.dir.display(),
             m.krate
@@ -406,8 +406,8 @@ pub fn build(input: &Input) -> Result<Output, String> {
     let app = input.project.join("app");
     let main = app.join("src/main");
     let facts = gradle_facts(&std::fs::read_to_string(app.join("build.gradle.kts")).unwrap_or_default());
-    if input.bridges.min_sdk > facts.min_sdk {
-        return Err(format!("the bridges need minSdk {}, the app's is {}", input.bridges.min_sdk, facts.min_sdk));
+    if input.bridges.index.min_sdk > facts.min_sdk {
+        return Err(format!("the bridges need minSdk {}, the app's is {}", input.bridges.index.min_sdk, facts.min_sdk));
     }
     let activities = app_activities(&app)?;
     let bundles = input.bridges.bundles_for(&input.modules)?;

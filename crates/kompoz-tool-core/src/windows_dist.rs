@@ -407,14 +407,7 @@ pub fn run(cwd: &Path, args: &[&str]) -> Result<(), String> {
 }
 
 /// `cargo <subcommand>` for the package: in KompozR's workspace, or `--manifest-path` its manifest's.
-pub(crate) fn cargo_for(cargo: &std::ffi::OsStr, root: &Path, manifest: Option<&Path>, subcommand: &str) -> Command {
-    let mut command = Command::new(cargo);
-    command.current_dir(manifest.and_then(Path::parent).unwrap_or(root)).arg(subcommand);
-    if let Some(manifest) = manifest {
-        command.arg("--manifest-path").arg(manifest);
-    }
-    command
-}
+pub(crate) use kompoz_api_index::linked::cargo_for;
 
 /// The package's directory and version (`cargo pkgid`).
 fn package_of(

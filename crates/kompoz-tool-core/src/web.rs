@@ -720,8 +720,7 @@ mod tests {
     #[test]
     fn the_page_loads_the_linked_libraries_javascript() {
         // (the app's graph as `cargo tree` lists it: a dev-dependency's crate, kompoz-test, isn't there)
-        let metadata = crate::json::parse(
-            r#"{"packages":[
+        let metadata = r#"{"packages":[
                 {"id":"app 0.1","name":"app","version":"0.1.0","manifest_path":"/w/app/Cargo.toml","metadata":null},
                 {"id":"media 0.1","name":"kompoz-media","version":"0.1.0","manifest_path":"/w/media/Cargo.toml",
                  "metadata":{"kompoz":{"web":{"module":"src/web/media.js","files":["src/web/decoder-worker.js"]}}}},
@@ -730,12 +729,10 @@ mod tests {
                 {"id":"test 0.1","name":"kompoz-test","version":"0.1.0","manifest_path":"/w/test/Cargo.toml",
                  "metadata":{"kompoz":{"web":{"module":"t.js"}}}},
                 {"id":"core 0.1","name":"kompoz-platform","version":"0.1.0","manifest_path":"/w/core/Cargo.toml",
-                 "metadata":null}]}"#,
-        )
-        .unwrap();
+                 "metadata":null}]}"#;
         let tree = "app v0.1.0 (/w/app)\nkompoz-media v0.1.0 (/w/media)\nkompoz-media-session v0.1.0 (/w/session)\n\
                     kompoz-platform v0.1.0 (/w/core)\nkompoz-platform v0.1.0 (/w/core) (*)\n";
-        let linked = crate::linked::linked_of(&metadata, tree, &crate::libraries::Table::default());
+        let linked = crate::linked::linked_of(metadata, tree, &crate::libraries::Table::default()).unwrap();
         let found = super::web_libraries_of(&linked);
         // (linked through another library too; a dev-dependency's not)
         assert_eq!(

@@ -39,8 +39,12 @@ pub(crate) fn run(root: &Path, app: &App, o: &Options, out: &Path) -> Result<Vec
         println!("package: {} has no android/ project: made one in {}", app.package, project.display());
     }
     let abis: Vec<String> = if o.abis.is_empty() { DEFAULT_ABIS.map(String::from).to_vec() } else { o.abis.clone() };
-    let modules =
-        linked::linked(root, Some(app.manifest.as_path()), &app.package, linked::ANDROID_TARGET)?.android_modules();
+    let modules = linked::android_modules(&linked::linked(
+        root,
+        Some(app.manifest.as_path()),
+        &app.package,
+        linked::ANDROID_TARGET,
+    )?);
     let way =
         gradle_free::way(o.gradle, &project, bridges::find(o.bridges.as_deref()).as_deref(), &modules, "package")?;
     let gradle = matches!(way, Way::Gradle);
@@ -102,7 +106,11 @@ fn without_gradle(
     bridges: Bridges,
     places: &Places,
 ) -> Result<Vec<String>, String> {
-    println!("package: without Gradle, KompozR's Android bridges {} ({})", bridges.kompozr, bridges.dir.display());
+    println!(
+        "package: without Gradle, KompozR's Android bridges {} ({})",
+        bridges.index.kompozr,
+        bridges.dir.display()
+    );
     let crate_ = app.crate_();
     let mut libraries = Vec::new();
     for abi in abis {

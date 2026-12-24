@@ -73,4 +73,16 @@ runs this tool.
 - KompozR's Kotlin-syntax files are `.kr` (KompozR's first and last letters; a `.kt` file is an error to KompozR,
   which says to rename it): `kompoz new --kotlin` makes `src/app.kr`, read by `kompoz_file!("src/app.kr")`, its
   imports KompozR's `dev.kompozr.<crate>` (the deprecated `plyg.kompozr` no longer written).
-- `kompoz-tool-core`: all of the above as a Rust API, for editor plugins and developer tools.
+- The tool has no parser of its own for KompozR's files: the umbrella's table of libraries, the crates of an
+  app's build (each one's library and JavaScript) and the prebuilt Android bridges' index and sources' hash are
+  read with KompozR's own code, `kompoz-api-index`'s `libraries`, `linked` and `bridges` modules (as its `compat`
+  already was for the tested set and the matrix). Before, the tool had copies of those parsers, and a new kind of
+  record in KompozR's table (`by-import`) made every command that reads the table fail. The tool reads these
+  files as a reader of their format's version (the table's first record, `format <major>.<minor>`; KompozR
+  0.4.0's table, which has none, is 1.0): a newer minor's unknown kinds of record are left out, a newer major is
+  refused, saying so — "this KompozR's table of libraries (format 2.0) is newer than this kompoz tool
+  understands (format 1.1): update the tool".
+- `kompoz-tool-core`: all of the above as a Rust API, for editor plugins and developer tools. Its `libraries`
+  and `sha256` modules are now `kompoz-api-index`'s, re-exported (`libraries::Table::parse` takes the file's name
+  and the mode; `libraries::TABLE` is `libraries::PATH`), and `android::bridges::Bridges` is a folder and KompozR's
+  `Index` (`bridges.index.modules`).
