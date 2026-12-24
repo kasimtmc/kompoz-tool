@@ -33,7 +33,7 @@ dependencies = [
 [[package]]
 name = "kompoz-api-index"
 version = "0.4.0"
-source = "git+https://github.com/kasimtmc/KompozR?rev=0c892264914e3998f5c56e89e990c0bc29d2eeb3#0c892264914e3998f5c56e89e990c0bc29d2eeb3"
+source = "git+https://github.com/kasimtmc/KompozR?rev=972d6c2c17c42fba7296f3337a912edd84a0b3b7#972d6c2c17c42fba7296f3337a912edd84a0b3b7"
 
 [[package]]
 name = "kompoz-tool"
