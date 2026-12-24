@@ -130,20 +130,23 @@ Bazı kütüphaneler, platformun vermediği Rust dışı parçalara ihtiyaç duy
 GitHub'ın makinelerinde [`.github/workflows/packages.yml`](.github/workflows/packages.yml) derler) ve bu deponun
 `packages-1` sürümünde dosya olarak yayımlanır:
 
-| Paket | Sürüm | Hedefler | Ne için | Kendi lisansı |
-| --- | --- | --- | --- | --- |
-| `gstreamer-core`, `gstreamer-base`, `gstreamer-good` | 1.28.10 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `armv7-unknown-linux-gnueabihf` | `media`, `webview` | LGPL-2.1-or-later |
-| `gstreamer-bad`, `gstreamer-libav` | 1.28.10 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `armv7-unknown-linux-gnueabihf` | `webview` | LGPL-2.1-or-later |
-| `wpewebkit` | 2.54.5 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `armv7-unknown-linux-gnueabihf` | `webview` | LGPL-2.1-or-later AND BSD-2-Clause |
-| `libmpv` | 0.42.0 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, `x86_64-pc-windows-gnu`, `aarch64-pc-windows-msvc`, `aarch64-pc-windows-gnullvm` | `mpv` | LGPL-2.1-or-later (Linux), LGPL-3.0-or-later (Windows) |
-| `lavapipe` | 26.2.4 | `x86_64-pc-windows-msvc`, `x86_64-pc-windows-gnu` | Windows'un yazılımsal Vulkan'ı | MIT AND Apache-2.0 WITH LLVM-exception AND Zlib AND BSD-3-Clause |
-| `vulkan-loader` | 1.4.341.0 | `x86_64-pc-windows-msvc`, `x86_64-pc-windows-gnu` | Windows'un yazılımsal Vulkan'ı | Apache-2.0 |
-| `kompozr-android-bridges` | 0.4.0 | `android` | Gradle'sız Android | Apache-2.0 |
+| Paket | Sürüm | Hedefler | Ne için | Kendi lisansı | Boyut (.tar.gz) |
+| --- | --- | --- | --- | --- | --- |
+| `gstreamer-core`, `gstreamer-base`, `gstreamer-good` | 1.28.10 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `armv7-unknown-linux-gnueabihf` | `media`, `webview` | LGPL-2.1-or-later | core 1,3 / 1,2 / 1,2; base 4,7 / 4,3 / 3,8; good 6,8 / 6,5 / 5,5 MB |
+| `gstreamer-bad`, `gstreamer-libav` | 1.28.10 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `armv7-unknown-linux-gnueabihf` | `webview` | LGPL-2.1-or-later | bad 3,9 / 3,2 / 3,1; libav 1,7 / 1,6 / 1,4 MB |
+| `wpewebkit` | 2.54.5 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `armv7-unknown-linux-gnueabihf` | `webview` | LGPL-2.1-or-later AND BSD-2-Clause | 73,1 / 70,3 / 55,3 MB |
+| `libmpv` | 0.42.0 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, `x86_64-pc-windows-gnu`, `aarch64-pc-windows-msvc`, `aarch64-pc-windows-gnullvm` | `mpv` | LGPL-2.1-or-later (Linux), LGPL-3.0-or-later (Windows) | 15,9 / 15,0 / 54,3 / 54,3 / 38,0 / 38,0 MB |
+| `lavapipe` | 26.2.4 | `x86_64-pc-windows-msvc`, `x86_64-pc-windows-gnu` | Windows'un yazılımsal Vulkan'ı | MIT AND Apache-2.0 WITH LLVM-exception AND Zlib AND BSD-3-Clause | 20,9 / 20,9 MB |
+| `vulkan-loader` | 1.4.341.0 | `x86_64-pc-windows-msvc`, `x86_64-pc-windows-gnu` | Windows'un yazılımsal Vulkan'ı | Apache-2.0 | 0,3 / 0,3 MB |
+| `kompozr-android-bridges` | 0.4.0 | `android` | Gradle'sız Android | Apache-2.0 | 4,8 MB |
 
 - GStreamer paylaşılan kütüphanelerdir; GPL olan hiçbir şey yoktur (-ugly yok, x264 yok). `media` kütüphanesi core,
   base ve good'a ihtiyaç duyar (AV1, VP9, VP8, Theora, Opus, Vorbis, FLAC ve MP3'ü KompozR kendisi çözer).
   `gstreamer-bad` ayrıştırıcıları, MPEG-TS ayırıcısını, libaom'un AV1 çözücüsünü ve VA-API çözücülerini; `gstreamer-libav`
-  FFmpeg'in H.264, H.265, AAC, MP3 ve AC-3 çözücülerini içerir (FFmpeg LGPL olarak, yalnızca çözücülerle derlenir).
+  FFmpeg'in H.264, H.265, AAC, MP3 ve AC-3 çözücülerini içerir (FFmpeg LGPL olarak, yalnızca çözücülerle derlenir ve
+  eklentinin içine bağlanır: libmpv'ninkinin ya da sistemin FFmpeg'inin yerine geçebilecek ayrı FFmpeg kütüphaneleri
+  yoktur).
+- Boyutlar her arşivinkidir; hedeflerin sırasıyla verilmiştir.
 - WPE WebKit, KompozR'ın WebView'unun kullandığı WPE Platform API'si için (libwpe ve WPEBackend-fdo olmadan),
   ortam desteği GStreamer paketleri üzerinden olacak biçimde derlenir (`<video>`, `<audio>`, Web Audio, Media Source
   Extensions; beş GStreamer paketine de bağımlıdır). Yardımcı süreçlerini kütüphanesinin yanında bulur; nereye

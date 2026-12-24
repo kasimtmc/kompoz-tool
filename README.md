@@ -85,20 +85,22 @@ Some libraries need non-Rust parts a platform doesn't provide. They are built on
 [`.github/workflows/packages.yml`](.github/workflows/packages.yml)) and published as files of this repository's
 `packages-1` release:
 
-| Package | Version | Targets | For | Its own license |
-| --- | --- | --- | --- | --- |
-| `gstreamer-core`, `gstreamer-base`, `gstreamer-good` | 1.28.10 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `armv7-unknown-linux-gnueabihf` | `media`, `webview` | LGPL-2.1-or-later |
-| `gstreamer-bad`, `gstreamer-libav` | 1.28.10 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `armv7-unknown-linux-gnueabihf` | `webview` | LGPL-2.1-or-later |
-| `wpewebkit` | 2.54.5 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `armv7-unknown-linux-gnueabihf` | `webview` | LGPL-2.1-or-later AND BSD-2-Clause |
-| `libmpv` | 0.42.0 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, `x86_64-pc-windows-gnu`, `aarch64-pc-windows-msvc`, `aarch64-pc-windows-gnullvm` | `mpv` | LGPL-2.1-or-later (Linux), LGPL-3.0-or-later (Windows) |
-| `lavapipe` | 26.2.4 | `x86_64-pc-windows-msvc`, `x86_64-pc-windows-gnu` | Windows' software Vulkan | MIT AND Apache-2.0 WITH LLVM-exception AND Zlib AND BSD-3-Clause |
-| `vulkan-loader` | 1.4.341.0 | `x86_64-pc-windows-msvc`, `x86_64-pc-windows-gnu` | Windows' software Vulkan | Apache-2.0 |
-| `kompozr-android-bridges` | 0.4.0 | `android` | Android without Gradle | Apache-2.0 |
+| Package | Version | Targets | For | Its own license | Size (.tar.gz) |
+| --- | --- | --- | --- | --- | --- |
+| `gstreamer-core`, `gstreamer-base`, `gstreamer-good` | 1.28.10 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `armv7-unknown-linux-gnueabihf` | `media`, `webview` | LGPL-2.1-or-later | core 1.3 / 1.2 / 1.2; base 4.7 / 4.3 / 3.8; good 6.8 / 6.5 / 5.5 MB |
+| `gstreamer-bad`, `gstreamer-libav` | 1.28.10 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `armv7-unknown-linux-gnueabihf` | `webview` | LGPL-2.1-or-later | bad 3.9 / 3.2 / 3.1; libav 1.7 / 1.6 / 1.4 MB |
+| `wpewebkit` | 2.54.5 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `armv7-unknown-linux-gnueabihf` | `webview` | LGPL-2.1-or-later AND BSD-2-Clause | 73.1 / 70.3 / 55.3 MB |
+| `libmpv` | 0.42.0 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, `x86_64-pc-windows-gnu`, `aarch64-pc-windows-msvc`, `aarch64-pc-windows-gnullvm` | `mpv` | LGPL-2.1-or-later (Linux), LGPL-3.0-or-later (Windows) | 15.9 / 15.0 / 54.3 / 54.3 / 38.0 / 38.0 MB |
+| `lavapipe` | 26.2.4 | `x86_64-pc-windows-msvc`, `x86_64-pc-windows-gnu` | Windows' software Vulkan | MIT AND Apache-2.0 WITH LLVM-exception AND Zlib AND BSD-3-Clause | 20.9 / 20.9 MB |
+| `vulkan-loader` | 1.4.341.0 | `x86_64-pc-windows-msvc`, `x86_64-pc-windows-gnu` | Windows' software Vulkan | Apache-2.0 | 0.3 / 0.3 MB |
+| `kompozr-android-bridges` | 0.4.0 | `android` | Android without Gradle | Apache-2.0 | 4.8 MB |
 
 - GStreamer is shared libraries, nothing GPL (no -ugly, no x264). The media library needs core, base and good
   (KompozR decodes AV1, VP9, VP8, Theora, Opus, Vorbis, FLAC and MP3 itself). `gstreamer-bad` has the parsers, the
   MPEG-TS demuxer, libaom's AV1 decoder and VA-API's decoders; `gstreamer-libav` has FFmpeg's decoders of H.264, H.265, AAC, MP3
-  and AC-3 (FFmpeg built LGPL, decoders only).
+  and AC-3 (FFmpeg built LGPL, decoders only, linked into its plugin: no FFmpeg libraries of its own that could
+  take the place of libmpv's or the system's).
+- The sizes are each archive's, in the order of its targets.
 - WPE WebKit is built for the WPE Platform API that KompozR's WebView uses (no libwpe, no WPEBackend-fdo), with
   media through the GStreamer packages (`<video>`, `<audio>`, Web Audio, Media Source Extensions; it depends on all
   five). It finds its helper processes beside its library, so it runs from wherever it is unpacked.
