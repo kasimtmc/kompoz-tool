@@ -36,7 +36,7 @@ So one tool works with any KompozR version an app uses, whether it comes from a 
 
 The tool has no parser of its own for these files. It reads them with KompozR's own code, the std-only
 `kompoz-api-index` crate (`libraries` for the table, `linked` for the crates of an app's build, `bridges` for the
-prebuilt Android bridges' index, `compat` for the versions), pinned in the workspace's `Cargo.toml`. A file says
+prebuilt Android bridges' index, `compat` for the versions, `fragment` for a library's Kotlin index fragment), pinned in the workspace's `Cargo.toml`. A file says
 its format's version in its first record (`format <major>.<minor>`), and the tool reads it as a *reader*:
 
 - a file of a newer minor is read, and the kinds of record this tool does not know are left out;
@@ -48,11 +48,12 @@ its format's version in its first record (`format <major>.<minor>`), and the too
 | Command | What it does |
 | --- | --- |
 | `kompoz new <name> [--kotlin \| --rust] [--android] [--web] [--framework <source>]` | Makes a new app. `--framework` says where KompozR comes from: `path:<checkout>`, `git[:<url>#tag=…\|branch=…\|rev=…]` or `crates-io[:<version>]`. Until KompozR is on crates.io, the default is Git at the tag of the release this tool knows (`framework::PUBLISHED`). |
-| `kompoz new --library <name> [--path <dir>] [--framework <source>]` | Makes a new library on top of KompozR: its manifest (`part = "library"`, the core it works with), a composable with its `prelude`, a headless test. The rules it keeps are KompozR's [libraries](https://github.com/kasimtmc/KompozR/blob/main/docs/reference/en/libraries.md) page. |
+| `kompoz new --library <name> [--path <dir>] [--kotlin-package <package>] [--framework <source>]` | Makes a new library on top of KompozR: its manifest (`part = "library"`, the core it works with), a composable with its `prelude`, a headless test. `--kotlin-package com.example.calendar` (your own reverse domain) also writes its index fragment for the Kotlin syntax, `kompoz-index/kotlin.txt`, which declares that package: an app's Kotlin files then import the library's names by it. The rules it keeps are KompozR's [libraries](https://github.com/kasimtmc/KompozR/blob/main/docs/reference/en/libraries.md) page. |
 | `kompoz add <library \| feature \| crate[@version]>…` | Adds a library: <ul><li>For an umbrella app, its feature goes in `kompoz`'s `features`; otherwise its crates are added, with the same source as the app's other KompozR crates. Any other crate goes through `cargo add`. Comments and layout in Cargo.toml are kept.</li><li>The resolved graph is then checked for compatibility. A library that doesn't work with the app's core is taken back out, and the tool says what to do (`--force` keeps it).</li><li>It reports the Android modules and permissions that come with the library.</li><li>It fetches the prebuilt parts the library needs on the host and on each `--target` (it says what first and asks unless `--yes`; `--no-fetch` skips this).</li></ul>`--dry-run` and `--json` are available. |
 | `kompoz remove <library \| feature \| crate>…` | The reverse of `add`. Features that enable the library are removed too. It also lists the modules and permissions that go away, the app's own permissions only that library needed, and the prebuilt packages nothing needs any longer. |
 | `kompoz dev [desktop \| web \| android]` | Runs the app and restarts or reloads it as its sources change. |
 | `kompoz check` | Runs `cargo check`, with errors reported on the Kotlin-syntax lines (through `kompoz-lsp`). |
+| `kompoz index check [<library's folder>]…` | Checks a library's index fragment for the Kotlin syntax (`kompoz-index/kotlin.txt`), as KompozR's CI checks its own: the format and every record, the Kotlin packages it declares (never `dev.kompozr.*`, `androidx.*`, `kotlin.*`, `android.*`), and that each name has its `package` and `outside` records. Problems are printed with their file and line. The check is KompozR's own code (`kompoz-api-index`'s `fragment`); a fragment of a newer minor format is checked without its new kinds of record, which are listed. |
 | `kompoz preview …` | Lists and renders the app's previews. |
 | `kompoz web build \| serve` | Builds or serves the app for the web. |
 | `kompoz package linux \| windows \| macos \| android \| web [--check]` | Builds what is shipped: AppImage, Flatpak, .deb, .rpm, AUR, MSIX/zip, .app/.dmg, APK/AAB, or a web folder. An app without its own `android/` gets a Gradle project generated in its target directory. |

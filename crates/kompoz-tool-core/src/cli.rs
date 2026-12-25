@@ -10,6 +10,7 @@ pub const USAGE: &str = "usage: kompoz <command> …
   remove <library | feature | crate>… …           a library taken away
   dev [desktop|web|android] …                     the app restarted as its sources change
   check [-p <package> | <dir>]… [-- <cargo's>]    cargo check, errors on the Kotlin's lines
+  index check [<library's folder>]…               a library's index fragment for the Kotlin syntax checked
   preview [list | <preview> | render <dir>] …     the app's previews
   web build|serve …                               the app on the web
   package linux|windows|macos|android|web …       the app made into what is shipped
@@ -32,6 +33,7 @@ pub fn run(args: &[&str]) -> Result<(), String> {
         ["packages", rest @ ..] => crate::repository::run(rest),
         ["dev", rest @ ..] => crate::dev::run(&cwd, rest),
         ["check", rest @ ..] => crate::check::run(&cwd, rest),
+        ["index", rest @ ..] => crate::index::run(&cwd, rest),
         ["preview", rest @ ..] => crate::preview::run(&cwd, rest),
         ["web", rest @ ..] => crate::web::run(&cwd, rest),
         ["package", rest @ ..] => crate::package::run(&cwd, rest),

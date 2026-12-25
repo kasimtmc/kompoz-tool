@@ -19,6 +19,7 @@ pub mod compat;
 pub mod dev;
 pub mod doctor;
 pub mod framework;
+pub mod index;
 pub mod jar;
 pub mod json;
 /// The umbrella crate's table of libraries (`libraries.txt` beside `kompoz`'s manifest): KompozR's own model and

@@ -21,6 +21,14 @@ runs this tool.
   docs/reference/en/libraries.md): its manifest (`[package.metadata.kompoz] part = "library"`, the core it works
   with, `kompoz` without default features, `rust-version` KompozR's 1.95), a composable with its `prelude`, a
   headless test on one thread, a README. The tool's own `rust-version` is 1.95, KompozR's.
+- `kompoz index check [<library's folder>]…`: a library's index fragment for KompozR's Kotlin syntax
+  (`kompoz-index/kotlin.txt`) checked as KompozR's CI checks its own: the format and each record, the Kotlin
+  packages it declares (`kotlin-package`; never KompozR's, Compose's, Kotlin's or Android's), each name's `package`
+  and `outside` records, and that its `crate` record is the package's library. KompozR's own check
+  (`kompoz-api-index`'s `fragment`), read as a reader: a newer minor format's new kinds of record are listed and left
+  unchecked.
+- `kompoz new --library <name> --kotlin-package <package>`: the new library's index fragment too, declaring its
+  Kotlin package (its own reverse domain), with the records of its composable.
 - `kompoz add` / `kompoz remove`: KompozR libraries (the umbrella's features, or a library's crates), sub-features
   and third-party crates. Each call:
   - edits Cargo.toml, keeping its layout

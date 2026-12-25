@@ -55,7 +55,7 @@ dosyasında sabitlenmiştir. Bir dosya, biçiminin sürümünü ilk kaydında s�
 
   KompozR crates.io'ya çıkana kadar varsayılan kaynak, aracın tanıdığı sürümün Git etiketidir
   (`framework::PUBLISHED`).
-- **`kompoz new --library <ad> [--path <klasör>] [--framework <kaynak>]`**: KompozR üzerine yeni bir kütüphane oluşturur: manifesti (`part = "library"`, çalıştığı çekirdek), `prelude`'u ile bir composable, ekransız bir test. Uyduğu kurallar KompozR'ın [kütüphaneler](https://github.com/kasimtmc/KompozR/blob/main/docs/reference/tr/libraries.md) sayfasındadır.
+- **`kompoz new --library <ad> [--path <klasör>] [--kotlin-package <paket>] [--framework <kaynak>]`**: KompozR üzerine yeni bir kütüphane oluşturur: manifesti (`part = "library"`, çalıştığı çekirdek), `prelude`'u ile bir composable, ekransız bir test. `--kotlin-package com.example.calendar` (kendi ters alan adınız) Kotlin sözdizimi için dizin parçasını da yazar (`kompoz-index/kotlin.txt`); parça o paketi bildirir, bir uygulamanın Kotlin dosyaları kütüphanenin adlarını o paketle içe aktarır. Uyduğu kurallar KompozR'ın [kütüphaneler](https://github.com/kasimtmc/KompozR/blob/main/docs/reference/tr/libraries.md) sayfasındadır.
 - **`kompoz add <kütüphane | özellik | crate[@sürüm]>…`**: Kütüphane ekler.
   - **Cargo.toml:**
     - Uygulama çatı crate'i (`kompoz`) kullanıyorsa kütüphanenin özelliği `kompoz`'un `features` listesine
@@ -77,6 +77,7 @@ dosyasında sabitlenmiştir. Bir dosya, biçiminin sürümünü ilk kaydında s�
 - **`kompoz dev [desktop | web | android]`**: Uygulamayı çalıştırır, kaynaklar değiştikçe yeniden başlatır ya da
   yeniler.
 - **`kompoz check`**: `cargo check` çalıştırır, hataları Kotlin sözdizimli satırlarda gösterir (`kompoz-lsp` ile).
+- **`kompoz index check [<kütüphanenin klasörü>]…`**: bir kütüphanenin Kotlin sözdizimi için dizin parçasını (`kompoz-index/kotlin.txt`) KompozR'ın CI'ının kendisininkileri denetlediği gibi denetler: biçim ve her kayıt, bildirdiği Kotlin paketleri (asla `dev.kompozr.*`, `androidx.*`, `kotlin.*`, `android.*` değil), her adın `package` ve `outside` kayıtları. Sorunlar dosyası ve satırıyla yazılır. Denetim KompozR'ın kendi kodudur (`kompoz-api-index`'in `fragment` modülü); daha yeni bir küçük sürümün yeni kayıt türleri sayılır, denetlenmeden bırakılır.
 - **`kompoz preview …`**: Uygulamanın önizlemelerini listeler ve çizer.
 - **`kompoz web build | serve`**: Uygulamayı web için derler ya da sunar.
 - **`kompoz package linux | windows | macos | android | web [--check]`**: Dağıtılacak paketi oluşturur: AppImage,

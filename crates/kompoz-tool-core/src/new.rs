@@ -70,7 +70,8 @@ pub(crate) const GRADLE_WRAPPER: [(&str, &[u8]); 4] = [
 
 const USAGE: &str = "usage: kompoz new <name> [--kotlin | --rust] [--path <dir>] [--id <reverse DNS>] [--title <text>] \
                      [--framework path:<checkout> | git[:<url>[#tag=…]] | crates-io[:<version>]] [--git] [--android] \
-                     [--web] [--force]\n       kompoz new --library <name> [--path <dir>] [--title <text>] [--framework …] [--git] [--force]";
+                     [--web] [--force]\n       kompoz new --library <name> [--path <dir>] [--title <text>] [--kotlin-package <package>] \
+                     [--framework …] [--git] [--force]";
 
 /// What `kompoz new` makes.
 #[derive(Debug, Clone, PartialEq)]
@@ -91,6 +92,9 @@ pub struct Options {
     pub force: bool,
     /// A library on top of KompozR, not an app.
     pub library: bool,
+    /// A library's Kotlin package (`com.example.calendar`: its own reverse domain), which its index fragment for the
+    /// Kotlin syntax declares; without one no fragment is written.
+    pub kotlin_package: Option<String>,
 }
 
 impl Options {
@@ -107,6 +111,7 @@ impl Options {
             web: false,
             force: false,
             library: false,
+            kotlin_package: None,
         }
     }
 }
@@ -129,6 +134,7 @@ pub fn parse_options(args: &[&str]) -> Result<Options, String> {
             "--web" => o.web = true,
             "--force" => o.force = true,
             "--library" => o.library = true,
+            "--kotlin-package" => o.kotlin_package = Some(value()?),
             a if a.starts_with('-') => return Err(format!("{a}?\n{USAGE}")),
             a if o.name.is_empty() => o.name = a.to_string(),
             a => return Err(format!("{a}?\n{USAGE}")),
@@ -142,6 +148,9 @@ pub fn parse_options(args: &[&str]) -> Result<Options, String> {
         return Err("--library: a library has no --android, --web or --id of its own (its platform parts: KompozR's \
                     docs/reference/en/libraries.md)"
             .into());
+    }
+    if o.kotlin_package.is_some() && !o.library {
+        return Err("--kotlin-package: a library's (an app's Kotlin files say their own `package`)".into());
     }
     Ok(o)
 }
@@ -409,15 +418,34 @@ fn library(
     write(&dir.join("src/lib.rs"), fill(LIBRARY_RS, &values)?.as_bytes())?;
     write(&dir.join(format!("tests/{crate_name}.rs")), fill(LIBRARY_TEST, &values)?.as_bytes())?;
     write(&dir.join(".gitignore"), b"/target\n")?;
+    // (its index fragment for the Kotlin syntax, declaring its Kotlin package: what an app's `.kr` files import
+    // its names by)
+    let kotlin = match &o.kotlin_package {
+        Some(package) => {
+            let fragment = crate::index::starter(crate_name, package)?;
+            write(&dir.join(kompoz_api_index::DIR).join(kompoz_api_index::KOTLIN), fragment.as_bytes())?;
+            format!(
+                "\nIn Kotlin's syntax its names are `{package}`'s (`import {package}.Greeting`): `kompoz-index/kotlin.txt` \
+                 says so and lists them. Keep it in step with the API; `kompoz index check` checks it.\n"
+            )
+        }
+        None => String::new(),
+    };
     let readme = format!(
         "# {title}\n\nA library for [KompozR](https://github.com/kasimtmc/KompozR) apps, made with `kompoz new --library`.\n\n\
          ```rust\nuse {crate_name}::prelude::*;\n\nGreeting(name = \"KompozR\".to_string());\n```\n\n\
-         It works with KompozR {core} (`[package.metadata.kompoz] core`). Its test: `cargo test`.\n\n\
+         It works with KompozR {core} (`[package.metadata.kompoz] core`). Its test: `cargo test`.\n{kotlin}\n\
          The rules a KompozR library keeps (its name, manifest, API, Kotlin syntax, platform parts, licences, tests):\n\
          KompozR's [libraries](https://github.com/kasimtmc/KompozR/blob/main/docs/reference/en/libraries.md) page.\n"
     );
     write(&dir.join("README.md"), readme.as_bytes())?;
     println!("new: the library {title} (KompozR {core}) in {}", dir.display());
+    if o.kotlin_package.is_none() {
+        println!(
+            "new: no index fragment for the Kotlin syntax was written: `--kotlin-package <your reverse domain>` writes \
+             one (kompoz-index/kotlin.txt)"
+        );
+    }
     println!("new: cd {} && cargo test", dir.display());
     Ok(dir.to_path_buf())
 }
@@ -565,6 +593,9 @@ mod tests {
         assert!(parse_options(&["calendar-kompoz", "--library"]).unwrap().library);
         assert!(parse_options(&["calendar-kompoz", "--library", "--android"]).is_err());
         assert!(parse_options(&["kompoz-calendar", "--library"]).is_err());
+        assert!(parse_options(&["notes", "--kotlin-package", "com.example.notes"]).is_err());
+        let with = parse_options(&["calendar-kompoz", "--library", "--kotlin-package", "com.example.calendar"]);
+        assert_eq!(with.unwrap().kotlin_package.as_deref(), Some("com.example.calendar"));
         assert_eq!(core_requirement("0.3.2"), "0.3");
         assert_eq!(core_requirement("1.4.0"), "1");
         let parent = std::env::temp_dir().join(format!("kompoz-new-library-{}", std::process::id()));
@@ -588,6 +619,18 @@ mod tests {
         assert!(
             std::fs::read_to_string(dir.join("tests/calendar_kompoz.rs")).unwrap().contains("use calendar_kompoz::")
         );
+        // (no Kotlin package given: no fragment; one given: its fragment, which keeps KompozR's rules)
+        assert!(!dir.join("kompoz-index").exists());
+        o.kotlin_package = Some("com.example.calendar".into());
+        o.force = true;
+        let dir = create(&o).unwrap();
+        let report = crate::index::check(&dir).unwrap();
+        assert!(report.contains("calendar_kompoz") && report.contains("com.example.calendar"), "{report}");
+        assert!(
+            std::fs::read_to_string(dir.join("README.md")).unwrap().contains("import com.example.calendar.Greeting")
+        );
+        o.kotlin_package = Some("dev.kompozr.calendar".into());
+        assert!(create(&o).unwrap_err().contains("--kotlin-package dev.kompozr.calendar"));
         std::fs::remove_dir_all(&parent).unwrap();
     }
 
