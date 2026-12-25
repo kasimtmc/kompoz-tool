@@ -34,7 +34,7 @@ use crate::project::AppCrate;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use toml_edit::{Array, DocumentMut, InlineTable, Item, Value};
+use toml_edit::{DocumentMut, InlineTable, Item, Value};
 
 const USAGE: &str = "usage: kompoz add <library | feature | crate[@version]>… [-p <package> | --manifest-path \
                      <Cargo.toml>] [--target <triple>]… [--repository <url or dir>] [--no-fetch] [--yes] [--dry-run] \
@@ -101,8 +101,9 @@ pub struct Framework {
     pub table: crate::libraries::Table,
     /// The app depends on the umbrella (`kompoz`).
     pub umbrella: bool,
-    /// The source keys its KompozR crates are written with (the umbrella's, else its core crate's), as a table's.
-    pub source: Option<InlineTable>,
+    /// The dependency its KompozR is written as (the umbrella's, else the platform's or the core crate's), whose
+    /// source a library's crates take.
+    pub source: Option<kompoz_api_index::dependencies::Entry>,
     /// The core's version in its graph.
     pub core_version: Option<String>,
     /// KompozR's tested set and compatibility matrix, where the app's KompozR has them (compat.rs).
@@ -189,25 +190,7 @@ pub fn framework_of(manifest_text: &str, metadata: &Json) -> Result<Framework, S
     let doc: DocumentMut = manifest_text.parse().map_err(|e| format!("Cargo.toml: {e}"))?;
     let deps = doc.get("dependencies").and_then(Item::as_table_like);
     let umbrella = deps.is_some_and(|d| d.contains_key("kompoz"));
-    let source_of = |name: &str| -> Option<InlineTable> {
-        let item = deps?.get(name)?;
-        let mut t = InlineTable::new();
-        match item {
-            Item::Value(Value::String(v)) => {
-                t.insert("version", Value::from(v.value().as_str()));
-            }
-            other => {
-                let table = other.as_table_like()?;
-                for key in ["path", "git", "tag", "branch", "rev", "version", "registry", "workspace"] {
-                    if let Some(v) = table.get(key).and_then(Item::as_value) {
-                        t.insert(key, v.clone());
-                    }
-                }
-            }
-        }
-        Some(t)
-    };
-    let source = source_of("kompoz").or_else(|| source_of("kompoz-platform")).or_else(|| source_of("kompoz-runtime"));
+    let source = kompoz_api_index::add::base(&kompoz_api_index::dependencies::entries(manifest_text)).cloned();
     let packages = metadata.get("packages").as_array();
     let newest = |name: &str| {
         packages
@@ -252,38 +235,40 @@ impl Edit {
     }
 }
 
-/// `text` (a Cargo.toml) with `edit` made; its comments and layout kept.
+/// `text` (a Cargo.toml) with `edit` made; its comments and layout kept. What is added is written by KompozR's own
+/// rule (`kompoz-api-index`'s `add`: a feature in the `kompoz` dependency's list, a crate's line at the end of
+/// `[dependencies]`), which an editor's quick fix writes too; what is removed is taken out here.
 pub fn apply(text: &str, edit: &Edit) -> Result<String, String> {
+    use kompoz_api_index::add;
+    let mut text = text.to_string();
+    for feature in &edit.add_features {
+        text = add::apply(&text, &add::enable(&text, feature)?);
+    }
+    let crates: Vec<(String, Vec<(String, String)>)> = edit
+        .add_crates
+        .iter()
+        .map(|(name, source)| {
+            let keys = source.iter().filter_map(|(k, v)| Some((k.to_string(), v.as_str()?.to_string())));
+            (name.clone(), keys.collect())
+        })
+        .collect();
+    text = add::apply(&text, &add::depend(&text, &crates));
     let mut doc: DocumentMut = text.parse().map_err(|e| format!("Cargo.toml: {e}"))?;
+    if edit.remove_features.is_empty() && edit.remove_crates.is_empty() {
+        return Ok(doc.to_string());
+    }
     let deps = doc
-        .entry("dependencies")
-        .or_insert_with(toml_edit::table)
-        .as_table_like_mut()
+        .get_mut("dependencies")
+        .and_then(Item::as_table_like_mut)
         .ok_or("Cargo.toml: [dependencies] isn't a table")?;
-    if !edit.add_features.is_empty() || !edit.remove_features.is_empty() {
+    if !edit.remove_features.is_empty() {
         let kompoz = deps.get_mut("kompoz").ok_or("Cargo.toml: no `kompoz` dependency")?;
-        // (a version alone becomes a table, to hold the features)
-        if let Item::Value(Value::String(v)) = kompoz {
-            let mut t = InlineTable::new();
-            t.insert("version", Value::from(v.value().as_str()));
-            *kompoz = Item::Value(Value::InlineTable(t));
-        }
         let table = kompoz.as_table_like_mut().ok_or("Cargo.toml: `kompoz` isn't a table")?;
-        if table.get("features").is_none() {
-            table.insert("features", Item::Value(Value::Array(Array::new())));
-        }
-        let features = table
-            .get_mut("features")
-            .and_then(Item::as_array_mut)
-            .ok_or("Cargo.toml: kompoz's features isn't a list")?;
-        features.retain(|v| !v.as_str().is_some_and(|f| edit.remove_features.iter().any(|r| r == f)));
-        for f in &edit.add_features {
-            if !features.iter().any(|v| v.as_str() == Some(f.as_str())) {
-                features.push(f.as_str());
+        if let Some(features) = table.get_mut("features").and_then(Item::as_array_mut) {
+            features.retain(|v| !v.as_str().is_some_and(|f| edit.remove_features.iter().any(|r| r == f)));
+            if features.is_empty() {
+                table.remove("features");
             }
-        }
-        if features.is_empty() {
-            table.remove("features");
         }
         if let Some(inline) = kompoz.as_inline_table_mut() {
             inline.fmt();
@@ -291,11 +276,6 @@ pub fn apply(text: &str, edit: &Edit) -> Result<String, String> {
     }
     for name in &edit.remove_crates {
         deps.remove(name);
-    }
-    for (name, source) in &edit.add_crates {
-        if !deps.contains_key(name) {
-            deps.insert(name, Item::Value(Value::InlineTable(source.clone())));
-        }
     }
     Ok(doc.to_string())
 }
@@ -305,38 +285,13 @@ pub fn apply(text: &str, edit: &Edit) -> Result<String, String> {
 /// or `crates/core`), a Git source the same repository and revision, a version the newest the compatibility matrix
 /// has tested with the app's core (else the tested set's, else the app's other KompozR crates' requirement).
 pub fn source_for(framework: &Framework, krate: &str, app_dir: &Path) -> Result<InlineTable, String> {
-    let base = framework.source.clone().ok_or("the app has no KompozR dependency to take the library's source from")?;
+    let base =
+        framework.source.as_ref().ok_or("the app has no KompozR dependency to take the library's source from")?;
+    let core = framework.core_version.as_deref().and_then(|v| crate::compat::version(v).ok());
+    let keys = kompoz_api_index::add::source(base, krate, app_dir, &framework.tested, core.as_ref())?;
     let mut t = InlineTable::new();
-    if let Some(path) = base.get("path").and_then(Value::as_str) {
-        let dir = app_dir.join(path);
-        let checkout =
-            crate::framework::checkout_of(&dir).ok_or_else(|| format!("{path}: not in a KompozR checkout"))?;
-        let target = crate::framework::crate_dir(&checkout, krate)
-            .ok_or_else(|| format!("{krate}: not in {}", checkout.display()))?;
-        let relative = if Path::new(path).is_absolute() {
-            target
-        } else {
-            crate::framework::relative(&target, &crate::project::canonical(app_dir)?)
-        };
-        t.insert("path", Value::from(relative.to_string_lossy().replace('\\', "/")));
-    } else if base.contains_key("git") {
-        for key in ["git", "tag", "branch", "rev"] {
-            if let Some(v) = base.get(key) {
-                t.insert(key, v.clone());
-            }
-        }
-    } else if base.contains_key("workspace") {
-        return Err(format!(
-            "the app takes KompozR from its workspace's dependencies: add {krate} to [workspace.dependencies] too"
-        ));
-    } else {
-        let version = framework
-            .tested_version(krate)
-            .map(|v| v.to_string())
-            .or_else(|| base.get("version").and_then(Value::as_str).map(String::from))
-            .or_else(|| framework.core_version.as_deref().map(crate::framework::minor_requirement))
-            .ok_or("no version of KompozR's to give the library")?;
-        t.insert("version", Value::from(version));
+    for (key, value) in keys {
+        t.insert(&key, Value::from(value));
     }
     Ok(t)
 }
@@ -807,14 +762,15 @@ kompoz-platform = { path = "../KompozR/crates/core/kompoz-platform", default-fea
     #[test]
     fn a_librarys_source_is_its_siblings() {
         let mut f = framework();
-        let mut git = InlineTable::new();
-        git.insert("git", Value::from("https://github.com/kasimtmc/KompozR"));
-        git.insert("tag", Value::from("v0.3.0"));
-        git.insert("features", Value::from("x"));
-        f.source = Some(git);
+        let written = |line: &str| {
+            let text = format!("[dependencies]\n{line}\n");
+            kompoz_api_index::add::base(&kompoz_api_index::dependencies::entries(&text)).cloned()
+        };
+        f.source =
+            written(r#"kompoz = { git = "https://github.com/kasimtmc/KompozR", tag = "v0.3.0", features = ["x"] }"#);
         let t = source_for(&f, "kompoz-media", Path::new("/a")).unwrap();
         assert_eq!(t.to_string(), r#"{ git = "https://github.com/kasimtmc/KompozR", tag = "v0.3.0" }"#);
-        f.source = Some(InlineTable::new());
+        f.source = written("kompoz = {}");
         assert_eq!(source_for(&f, "kompoz-media", Path::new("/a")).unwrap().to_string(), r#"{ version = "0.3" }"#);
         // (the version the matrix tested with the app's core, else the set's of that core)
         f.tested.matrix = Some(

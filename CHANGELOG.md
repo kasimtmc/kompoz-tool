@@ -36,6 +36,11 @@ runs this tool.
   problems with what to do, the report as text and JSON, the version that goes with a core), which the tool's
   `compat` module re-exports: KompozR's language server marks the same problems on a Cargo.toml's dependency lines
   with the same words, and its quick fix writes the version `kompoz add` chooses. The tool has no copy of the rule.
+- What `kompoz add` writes in Cargo.toml is KompozR's rule too (`kompoz-api-index`'s `add`: the feature in the
+  `kompoz` dependency's list, a library's crates with the source of the app's KompozR, as edits of the manifest's
+  text): the language server's quick fix of "`Icons.Filled.Add` needs the `icons` library", *Add the `icons`
+  library*, writes the same thing. A feature is added where the list ends and a crate's line where
+  `[dependencies]` ends, nothing else of the file touched (the `kompoz` table is no longer reformatted).
 - Compatibility follows KompozR's own scheme (stage 20), read by KompozR's reader (`kompoz-api-index`'s `compat`
   module, a Git dependency until KompozR is on crates.io):
   - `[package.metadata.kompoz]`'s `part` (core, library, tool) and `core`
