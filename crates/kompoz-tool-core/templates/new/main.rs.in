@@ -9,6 +9,9 @@ use kompoz::prelude::*;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
-    // (its id Cargo.toml's: the one its packages have, so the desktop shows their name and icon for its window)
-    App::new({{crate}}::TITLE).id(kompoz::app_id!()).size(480.dp(), 640.dp()).run({{crate}}::App)
+    // (its id Cargo.toml's: the one its packages have, so the desktop shows their name and icon for its window{{icon_note}})
+    App::new({{crate}}::TITLE)
+        .id(kompoz::app_id!()){{icon}}
+        .size(480.dp(), 640.dp())
+        .run({{crate}}::App)
 }

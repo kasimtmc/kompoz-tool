@@ -310,7 +310,19 @@ pub fn create(o: &Options) -> Result<PathBuf, String> {
             .to_string()
     };
     let kotlin_package = id.clone();
-    let values: [(&str, &str); 9] = [
+    // (stage 20: the packages' icon the running app's own too, where its KompozR has `app_icon!()`; explicit, it
+    // comes before a window's and a tray's)
+    let (icon_call, icon_note) = if source.has_app_icon() {
+        (
+            "\n        .icon_bytes(kompoz::app_icon!())",
+            ";\n    // its icon theirs too, embedded from `icons` by app_icon!: its notifications have it before any window",
+        )
+    } else {
+        ("", "")
+    };
+    let values: [(&str, &str); 11] = [
+        ("icon", icon_call),
+        ("icon_note", icon_note),
         ("name", &o.name),
         ("crate", &crate_name),
         ("title", &toml_text(&title)),
@@ -588,6 +600,28 @@ mod tests {
         assert!(
             std::fs::read_to_string(dir.join("tests/calendar_kompoz.rs")).unwrap().contains("use calendar_kompoz::")
         );
+        std::fs::remove_dir_all(&parent).unwrap();
+    }
+
+    /// (stage 20) The program gives the app its packages' icon (`app_icon!()`) where its KompozR has the macro; an
+    /// older release's app is written without it (it wouldn't build).
+    #[test]
+    fn the_program_has_the_packages_icon_where_its_kompozr_does() {
+        let parent = std::env::temp_dir().join(format!("kompoz-new-icon-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&parent);
+        for (name, source, has) in [
+            ("old-app", Source::Registry { version: "0.3".into() }, false),
+            ("new-app", Source::Registry { version: "0.5".into() }, true),
+            ("tip-app", Source::parse("git:#branch=main").unwrap(), true),
+        ] {
+            let mut o = Options::new(name);
+            o.path = Some(parent.clone());
+            o.framework = Some(source);
+            let dir = create(&o).unwrap();
+            let main = std::fs::read_to_string(dir.join("src/main.rs")).unwrap();
+            assert_eq!(main.contains(".icon_bytes(kompoz::app_icon!())"), has, "{main}");
+            assert!(main.contains(".id(kompoz::app_id!())") && !main.contains("{{"), "{main}");
+        }
         std::fs::remove_dir_all(&parent).unwrap();
     }
 

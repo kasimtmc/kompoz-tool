@@ -126,6 +126,37 @@ impl Source {
     }
 }
 
+/// The first KompozR release with `kompoz::app_icon!()` (stage 20: the packages' icon embedded, the running app's
+/// own).
+pub const APP_ICON_SINCE: &str = "0.5.0";
+
+impl Source {
+    /// Whether the KompozR this names has `kompoz::app_icon!()`: a checkout that has the macro; a branch or a
+    /// revision (KompozR as it is developed); a tag or a version requirement of [`APP_ICON_SINCE`] or later.
+    pub fn has_app_icon(&self) -> bool {
+        match self {
+            Source::Path(root) => root.join("crates/core/kompoz-macros/src/app_icon.rs").is_file(),
+            Source::Git { reference: GitReference::Tag(tag), .. } => {
+                version_at_least(tag.trim_start_matches('v'), APP_ICON_SINCE)
+            }
+            Source::Git { .. } => true,
+            Source::Registry { version } => {
+                version_at_least(version.trim_start_matches(['^', '=', '~']), APP_ICON_SINCE)
+            }
+        }
+    }
+}
+
+/// Whether `version` (`0.5`, `0.5.1`; a missing part is 0) is `least` or later; a version that isn't numbers isn't.
+fn version_at_least(version: &str, least: &str) -> bool {
+    let parts = |v: &str| -> Option<Vec<u64>> {
+        let mut p: Vec<u64> = v.split('.').map(|x| x.parse().ok()).collect::<Option<_>>()?;
+        p.resize(3, 0);
+        Some(p)
+    };
+    matches!((parts(version), parts(least)), (Some(v), Some(l)) if v >= l)
+}
+
 /// `0.3.0` → `0.3` (cargo's caret: any 0.3.x).
 pub fn minor_requirement(version: &str) -> String {
     let mut parts = version.split('.');
@@ -198,6 +229,23 @@ pub fn checkout_for_tests() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn which_kompozr_has_app_icon() {
+        let tag = |t: &str| Source::Git { url: REPOSITORY.into(), reference: GitReference::Tag(t.into()) };
+        assert!(!tag("v0.4.0").has_app_icon() && !tag("v0.3.0").has_app_icon());
+        assert!(tag("v0.5.0").has_app_icon() && tag("v1.0.0").has_app_icon() && tag("v0.10.1").has_app_icon());
+        assert!(Source::parse("git:#branch=stage20").unwrap().has_app_icon());
+        assert!(Source::parse("git:#rev=0123abc").unwrap().has_app_icon());
+        assert!(!Source::Registry { version: "0.4".into() }.has_app_icon());
+        assert!(Source::Registry { version: "^0.5".into() }.has_app_icon());
+        assert!(!Source::Path(std::env::temp_dir().join("no-kompozr-here")).has_app_icon());
+        if let Some(root) = checkout_for_tests()
+            && root.join("crates/core/kompoz-macros/src/app_icon.rs").is_file()
+        {
+            assert!(Source::Path(root).has_app_icon());
+        }
+    }
 
     #[test]
     fn sources_are_read() {
