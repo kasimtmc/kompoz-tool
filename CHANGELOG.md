@@ -131,6 +131,21 @@ runs this tool.
   workspace, which only KompozR's own apps have, and without features, so since KompozR's codecs became libraries
   of their own (stage 20) the module had no codecs. An app without kompoz-media gets no module (nothing to decode). `kompoz package web
   --threads` puts decoder-threads.wasm in the page's archive, to be served cross-origin isolated by the hosting.
+- libmpv without HEVC and VVC (patent licensing): an app's `[package.metadata.kompoz] mpv = { codecs_left_out =
+  ["hevc", "vvc"] }` (the manifest standard's `mpv.codecs_left_out`, kompoz-api-index pinned at KompozR e374222c)
+  chooses the prebuilt `libmpv-no-hevc-vvc`, whose FFmpeg has neither a decoder nor an encoder of either codec.
+  `kompoz add` installs it, `kompoz dev` runs with it and `kompoz package linux` ships it in the .tar.gz, AppImage
+  and Flatpak (never the system's libmpv in its place), after checking its libavcodec has none of them (no
+  `ff_<codec>*_decoder`/`_encoder` symbol; loaded, where it is the tool's architecture: `avcodec_find_decoder` and
+  `avcodec_find_encoder` null, no decoder or encoder of their ids); `kompoz licenses` names it as shipped, with the
+  codecs it leaves out (`licenses::system_libraries` takes the app's choice). Only sets the repository builds are
+  taken (`prebuilt::LIBMPV_WITHOUT`, `libmpv_package`, `needed_by_app`), any other refused with what is offered;
+  the .deb, .rpm and AUR package still depend on the system's libmpv, and `kompoz package windows` refuses to ship
+  libmpv (`--no-mpv`, or `--mpv` with one's own build). The recipe: `packages/libmpv-linux.sh --codecs-left-out
+  hevc,vvc` (`--disable-decoder=hevc,hevc_*,vvc,vvc_*` and `--disable-encoder=` the same, the configured build
+  checked to have no such decoder, encoder or hardware acceleration; `--dry-run` prints the package and the
+  configure line), `packages/verify-codecs.sh` and `packages/checks/codecs-check.c` run on its build and by
+  `verify-linux.sh`, two entries of the packages workflow's Linux matrix (`[only libmpv-no-hevc-vvc]`).
 - `kompoz-tool-core`: all of the above as a Rust API, for editor plugins and developer tools. Its `libraries`
   and `sha256` modules are now `kompoz-api-index`'s, re-exported (`libraries::Table::parse` takes the file's name
   and the mode; `libraries::TABLE` is `libraries::PATH`), and `android::bridges::Bridges` is a folder and KompozR's

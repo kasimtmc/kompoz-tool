@@ -33,7 +33,7 @@ dependencies = [
 [[package]]
 name = "kompoz-api-index"
 version = "0.4.0"
-source = "git+https://github.com/kasimtmc/KompozR?rev=54e8cc33284b0f0c623683c4a66ad648cc7f0471#54e8cc33284b0f0c623683c4a66ad648cc7f0471"
+source = "git+https://github.com/kasimtmc/KompozR?rev=e374222cc703575f4882641c1b553e48f042c907#e374222cc703575f4882641c1b553e48f042c907"
 dependencies = [
  "miniz_oxide",
 ]

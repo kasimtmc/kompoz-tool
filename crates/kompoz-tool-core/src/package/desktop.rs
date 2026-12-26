@@ -137,6 +137,7 @@ pub(crate) mod tests {
             mime_types: vec![],
             opens: crate::package::app::Opens::Nothing,
             mpv: Some(false),
+            mpv_codecs_left_out: Vec::new(),
             maintainer: None,
         }
     }

@@ -146,6 +146,7 @@ GitHub'ın makinelerinde [`.github/workflows/packages.yml`](.github/workflows/pa
 | `gstreamer-bad`, `gstreamer-libav` | 1.28.10 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `armv7-unknown-linux-gnueabihf` | `webview` | LGPL-2.1-or-later | bad 3,9 / 3,2 / 3,1; libav 1,7 / 1,6 / 1,4 MB |
 | `wpewebkit` | 2.54.5 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `armv7-unknown-linux-gnueabihf` | `webview` | LGPL-2.1-or-later AND BSD-2-Clause | 73,1 / 70,3 / 55,3 MB |
 | `libmpv` | 0.42.0 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, `x86_64-pc-windows-gnu`, `aarch64-pc-windows-msvc`, `aarch64-pc-windows-gnullvm` | `mpv` | LGPL-2.1-or-later (Linux), LGPL-3.0-or-later (Windows) | 15,9 / 15,0 / 54,3 / 54,3 / 38,0 / 38,0 MB |
+| `libmpv-no-hevc-vvc` | 0.42.0 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` | `mpv`, uygulamanın `mpv = { codecs_left_out = ["hevc", "vvc"] }` ayarı | LGPL-2.1-or-later | henüz derlenmedi |
 | `lavapipe` | 26.2.4 | `x86_64-pc-windows-msvc`, `x86_64-pc-windows-gnu` | Windows'un yazılımsal Vulkan'ı | MIT AND Apache-2.0 WITH LLVM-exception AND Zlib AND BSD-3-Clause | 20,9 / 20,9 MB |
 | `vulkan-loader` | 1.4.341.0 | `x86_64-pc-windows-msvc`, `x86_64-pc-windows-gnu` | Windows'un yazılımsal Vulkan'ı | Apache-2.0 | 0,3 / 0,3 MB |
 | `kompozr-android-bridges` | 0.4.0 | `android` | Gradle'sız Android | Apache-2.0 | 4,8 MB |
@@ -163,6 +164,16 @@ GitHub'ın makinelerinde [`.github/workflows/packages.yml`](.github/workflows/pa
   açılırsa oradan çalışır.
 - Linux'taki libmpv, mpv'nin GPL parçaları olmadan, FFmpeg ve libplacebo LGPL paylaşılan kütüphaneler olarak
   derlenmiş halidir. Windows'ta mpv'nin kendi LGPL derlemesidir (`libmpv-2.dll`; içindeki FFmpeg LGPL sürüm 3'tür).
+- `libmpv-no-hevc-vvc`, aynı Linux derlemesidir; yalnızca FFmpeg, HEVC ve VVC olmadan yapılandırılır: ikisinin de
+  ne çözücüsü ne kodlayıcısı vardır (`packages/libmpv-linux.sh --codecs-left-out hevc,vvc`:
+  `--disable-decoder=hevc,hevc_*,vvc,vvc_*` ve aynısıyla `--disable-encoder=`, her kodeğin hepsi, kendisininkiler ve
+  `hevc_v4l2m2m`, `hevc_vaapi` ya da `hevc_nvenc` gibi donanımınkiler; VA-API hızlandırmaları da onlarla gider, dış
+  kodlayıcılar, libx265, kvazaar, VVenC, hiç etkinleştirilmez). Ayrıştırıcılar kalır: bir dosyanın HEVC izi yine
+  tanınır ve bildirilir, ama hiç çözülmez. Derlemesi hem yapılandırmayı hem sonucu denetler:
+  `packages/verify-codecs.sh`, libavcodec'inde `ff_hevc*_decoder`/`_encoder` ya da `ff_vvc*_decoder`/`_encoder`
+  sembolü bulunmadığına bakar, onu yükleyip `avcodec_find_decoder` ile `avcodec_find_encoder`'ın iki kodek için de
+  bir şey bulmadığını ve çözücü ile kodlayıcılarından hiçbirinin bu kodeklerin kimliğini taşımadığını görür
+  (`packages/checks/codecs-check.c`). `verify-linux.sh` aynı denetimi başka bir sisteme kurulmuş pakette yapar.
 - lavapipe, KompozR'ın CI'ının bugün gönderdiği mesa-dist-win MSVC derlemesidir. Vulkan yükleyicisi Khronos'un
   kaynağından derlenir.
 - Linux paketleri, bir masaüstünde bulunmayabilecek kütüphaneleri telif dosyalarıyla birlikte
@@ -170,6 +181,33 @@ GitHub'ın makinelerinde [`.github/workflows/packages.yml`](.github/workflows/pa
   yazı tipleri ve C++ çalışma zamanı sisteme bırakılır. Her paketin `share/licenses/<ad>/` klasöründe lisans
   metinleri vardır. Bir arşivin kaydettiği lisans (`index.json` içinde ve `kompoz-package.json` dosyasında)
   taşıdığı kütüphanelerinkileri de sayar.
+
+**HEVC ve VVC'siz libmpv.** Lisans kuralları bazı kodekleri taşımaya izin vermeyen bir uygulama (HEVC'nin ve
+VVC'nin patentleri) bunu manifestinde söyler:
+
+```toml
+[package.metadata.kompoz]
+mpv = { codecs_left_out = ["hevc", "vvc"] }
+```
+
+`mpv` için bir tablo, `mpv = true` gibi, uygulamanın libmpv'yi taşıdığı anlamına gelir. `codecs_left_out`,
+kodekleri FFmpeg'in adlandırdığı gibi adlandırır (küçük harfler, rakamlar ve `_`); her biri bütünüyle, çözücüleri
+ve kodlayıcılarıyla dışarıda bırakılır. Araç yalnızca paketi olan bir kümeyi kabul eder: bugün herhangi bir sırayla
+`["hevc", "vvc"]`. Hiçbir paketin dışında bırakmadığı bir ad ya da hiçbir pakete tam uymayan bir küme, hiçbir şey
+derlenmeden, sunulan kümeler söylenerek reddedilir. Ayarlandığında:
+
+- `kompoz add`, `libmpv` yerine `libmpv-no-hevc-vvc` paketini kurar; `kompoz dev` uygulamayı onunla çalıştırır.
+- `kompoz package linux`, `libmpv-no-hevc-vvc` paketini .tar.gz, AppImage ve Flatpak paketlerine koyar. Önce
+  paketin libavcodec'inin iki kodeği de ne çözdüğünü ne kodladığını denetler: sembollerini ve aracın kendi mimarisi
+  için kütüphaneyi yükleyerek (`avcodec_find_decoder`, `avcodec_find_encoder`, kodeklerinin kimlikleri). Paket
+  kurulu değilse paketleme durur ve onu kurmayı söyler; HEVC içerebilecek sistem libmpv'si hiçbir zaman onun yerine
+  konmaz.
+- `kompoz licenses` onu taşındığı adıyla anar: libmpv satırı `libmpv-no-hevc-vvc, built without hevc, vvc` der.
+- .deb, .rpm ve AUR paketleri yine sistemin libmpv'sine bağlanır (`libmpv2`, `libmpv.so.2`, `mpv`). Onun kodekleri
+  uygulamanın değil dağıtımındır ve HEVC içerebilir.
+- `kompoz package windows` libmpv taşımayı reddeder: deponun Windows libmpv'si mpv'nin kendi derlemesidir, her
+  kodeğiyle. libmpv'siz bir klasör için `--no-mpv`, ya da kendi derlemeniz için `--mpv` verin; o verildiği gibi
+  taşınır.
 
 **Depo yapısı:**
 

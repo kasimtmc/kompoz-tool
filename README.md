@@ -100,6 +100,7 @@ Some libraries need non-Rust parts a platform doesn't provide. They are built on
 | `gstreamer-bad`, `gstreamer-libav` | 1.28.10 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `armv7-unknown-linux-gnueabihf` | `webview` | LGPL-2.1-or-later | bad 3.9 / 3.2 / 3.1; libav 1.7 / 1.6 / 1.4 MB |
 | `wpewebkit` | 2.54.5 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `armv7-unknown-linux-gnueabihf` | `webview` | LGPL-2.1-or-later AND BSD-2-Clause | 73.1 / 70.3 / 55.3 MB |
 | `libmpv` | 0.42.0 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, `x86_64-pc-windows-gnu`, `aarch64-pc-windows-msvc`, `aarch64-pc-windows-gnullvm` | `mpv` | LGPL-2.1-or-later (Linux), LGPL-3.0-or-later (Windows) | 15.9 / 15.0 / 54.3 / 54.3 / 38.0 / 38.0 MB |
+| `libmpv-no-hevc-vvc` | 0.42.0 | `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu` | `mpv`, an app's `mpv = { codecs_left_out = ["hevc", "vvc"] }` | LGPL-2.1-or-later | not yet built |
 | `lavapipe` | 26.2.4 | `x86_64-pc-windows-msvc`, `x86_64-pc-windows-gnu` | Windows' software Vulkan | MIT AND Apache-2.0 WITH LLVM-exception AND Zlib AND BSD-3-Clause | 20.9 / 20.9 MB |
 | `vulkan-loader` | 1.4.341.0 | `x86_64-pc-windows-msvc`, `x86_64-pc-windows-gnu` | Windows' software Vulkan | Apache-2.0 | 0.3 / 0.3 MB |
 | `kompozr-android-bridges` | 0.4.0 | `android` | Android without Gradle | Apache-2.0 | 4.8 MB |
@@ -115,6 +116,16 @@ Some libraries need non-Rust parts a platform doesn't provide. They are built on
   five). It finds its helper processes beside its library, so it runs from wherever it is unpacked.
 - libmpv on Linux is mpv built without its GPL parts, with FFmpeg and libplacebo as LGPL shared libraries. On
   Windows it is mpv's own LGPL build (`libmpv-2.dll`; FFmpeg in it is LGPL version 3).
+- `libmpv-no-hevc-vvc` is the same Linux build with FFmpeg configured without HEVC and VVC: no decoder and no
+  encoder of either (`packages/libmpv-linux.sh --codecs-left-out hevc,vvc`: `--disable-decoder=hevc,hevc_*,vvc,vvc_*`
+  and `--disable-encoder=` the same, every one of each codec, its own and the hardware ones such as `hevc_v4l2m2m`,
+  `hevc_vaapi` or `hevc_nvenc`; their VA-API acceleration goes with them, and the external encoders, libx265,
+  kvazaar, VVenC, aren't enabled at all). The parsers stay, so a file's HEVC track is still recognized and
+  reported, never decoded. Its build checks the configuration and the result: `packages/verify-codecs.sh` finds no
+  `ff_hevc*_decoder`/`_encoder` or `ff_vvc*_decoder`/`_encoder` symbol in its libavcodec, and loads it to see that
+  `avcodec_find_decoder` and `avcodec_find_encoder` find nothing for either codec and that none of its decoders and
+  encoders has their codec ids (`packages/checks/codecs-check.c`). `verify-linux.sh` runs the same check on the
+  package installed on another system.
 - lavapipe is mesa-dist-win's MSVC build, as KompozR's CI ships it. The Vulkan loader is built from Khronos' source.
 - The Linux packages carry the libraries they need that a desktop may not have (with their copyright files in
   `share/licenses/<name>/`). GLib, the GPU's and display's libraries, the sound servers', fonts and the C++ runtime
@@ -142,6 +153,32 @@ depend on) in its .tar.gz, AppImage and Flatpak: `lib/<package>/packages/<name>/
 with them (`LD_LIBRARY_PATH`, GStreamer's `GST_PLUGIN_SYSTEM_PATH_1_0`, `GST_PLUGIN_SCANNER_1_0` and a registry of
 the app's own); its .deb, .rpm and AUR package ask the system instead. `kompoz dev` runs the app with the same
 variables pointing into the store. A package that isn't installed is said, and the system's is used.
+
+**libmpv without HEVC and VVC.** An app whose licensing rules out shipping some codecs (HEVC's and VVC's
+patents) says so in its manifest:
+
+```toml
+[package.metadata.kompoz]
+mpv = { codecs_left_out = ["hevc", "vvc"] }
+```
+
+A table for `mpv` means the app ships libmpv, as `mpv = true` does. `codecs_left_out` names codecs as FFmpeg names
+them (lowercase letters, digits and `_`); each is left out whole, its decoders and its encoders. The tool takes only
+a set it has a package of: today `["hevc", "vvc"]`, in any order. A name no package leaves out, or a set no package
+matches exactly, is refused with the sets it offers, before anything is built. With it:
+
+- `kompoz add` installs `libmpv-no-hevc-vvc` instead of `libmpv`, and `kompoz dev` runs the app with it.
+- `kompoz package linux` ships `libmpv-no-hevc-vvc` in the .tar.gz, the AppImage and the Flatpak. First it checks
+  that the package's libavcodec neither decodes nor encodes either codec: its symbols, and, for the tool's own
+  architecture, the library loaded (`avcodec_find_decoder`, `avcodec_find_encoder`, its codecs' ids). Where the
+  package isn't installed, packaging stops and says to install it; the system's libmpv, which may have HEVC, is
+  never shipped in its place.
+- `kompoz licenses` names it as shipped: libmpv's line says `libmpv-no-hevc-vvc, built without hevc, vvc`.
+- The .deb, .rpm and AUR package still depend on the system's libmpv (`libmpv2`, `libmpv.so.2`, `mpv`). Its
+  codecs are the distribution's, not the app's, and it may include HEVC.
+- `kompoz package windows` refuses to ship libmpv: the repository's Windows libmpv is mpv's own build, with every
+  codec. Pass `--no-mpv` for a folder without libmpv, or `--mpv` with a build of your own, which is shipped as
+  given.
 
 **Other sources.** `--repository <dir>` (or `KOMPOZ_PACKAGES`) installs from a folder instead, which is useful offline
 and for testing. `kompoz packages archive` builds an archive and its index entry from a folder.

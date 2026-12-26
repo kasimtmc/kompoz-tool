@@ -483,10 +483,20 @@ fn app_checks(app: &AppCrate, host: &str) -> Result<(Vec<Check>, kompoz_api_inde
     }
     let linked = crate::linked::linked(&app.workspace, Some(&manifest), &app.package, host)?;
     let os = crate::repository::target_os(host);
+    // (libmpv the build the app's manifest chooses, `mpv.codecs_left_out`: the system's libmpv, which may have
+    // those codecs, doesn't stand in for it; on a system with no such build, none)
+    let left_out = crate::linked::app_table(&metadata, &app.package, Some(&manifest))?.mpv_codecs_left_out;
+    let chosen = crate::prebuilt::libmpv_package(&left_out)?;
     for c in &linked.crates {
         let library = c.library.as_deref().unwrap_or(&c.name);
         for name in c.prebuilt.iter().filter(|(o, _)| o == os).flat_map(|(_, n)| n) {
-            let system_has = system_has(c, os, name, |file| crate::package::find_system_library(file).is_some());
+            let own_build = !left_out.is_empty() && name == crate::prebuilt::LIBMPV_PACKAGE;
+            if own_build && os != "linux" {
+                continue;
+            }
+            let name = if own_build { &chosen } else { name };
+            let system_has =
+                !own_build && system_has(c, os, name, |file| crate::package::find_system_library(file).is_some());
             if !system_has && crate::repository::installed_path(name, host).is_none() {
                 checks.push(check(
                     "app",
