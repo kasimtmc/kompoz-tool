@@ -103,13 +103,28 @@ runs this tool.
   API; Debian trixie's 2.48 is too old, forky's and sid's do).
 - The Gradle-free Android build merges the app crate's own manifest, `app/src/<crate>/AndroidManifest.xml` (the
   showcase's permissions), as the app's build.gradle.kts does for that crate only, before the linked modules' parts.
-- No copies of KompozR's readers (kompoz-api-index pinned at KompozR 5ec4e73e): JSON, XML, zip and PNG are the
+- No copies of KompozR's readers: JSON, XML, zip and PNG are the
   index's (`json`, `xml`, and with its `archives` feature `jar`, `png`); an app's `[package.metadata.kompoz]` is
   read by the manifest standard's keys (`manifest::App::read`: the id, MIME types and `opens` checked there;
   `Opens` is the standard's); libmpv's shipped folder and list are the index's names (`shipped`); the Android
   modules an app includes are those its crates' manifests declare (`android.module`, `android.project`), no longer
   a `kompoz` name prefix and kompoz-platform's special case, as the Gradle settings `kompoz new --android` writes
   now read them too. `kompoz-tool-core`'s `json`, `xml`, `jar` and `png` modules are gone (use the index's).
+- The prebuilt packages and the system libraries' licences come from the crates an app links, not the tool's
+  tables (kompoz-api-index pinned at KompozR 54e8cc33): a crate's `[package.metadata.kompoz.prebuilt]` (by
+  platform) is what `kompoz add` installs and removes (by what the app's crates need on each target, before and
+  after), what `kompoz dev` and the Linux packages use and what `kompoz doctor` warns of where neither the system
+  (its system libraries' files, by their `shipped` package) nor the store has it; a system library with a
+  `license` is listed in the licence report, shipped with the app where its `shipped` package is one of the crate's
+  for the platform (with the license text the tool carries for libmpv, lavapipe and the Vulkan loader, written as
+  `system/<package>.txt`). `repository::needed_by` is gone (`prebuilt::needed`); the licence text's line no longer
+  says a library's name twice.
+- `kompoz-tool-core`'s `compat` module is gone: `kompoz doctor` and `kompoz add` use kompoz-api-index's
+  `compat::graph`, the language server's (its `Report` has `tested` for `set` and `matrix`; a `Problem` has its
+  `kind`).
+- The threaded decoding module (`kompoz web build|serve --threads`) has the codec libraries the app links
+  (kompoz-web-decoder's features of their names), as KompozR's xtask built it; the xtask's web checks now build the
+  page with this tool.
 - `kompoz-tool-core`: all of the above as a Rust API, for editor plugins and developer tools. Its `libraries`
   and `sha256` modules are now `kompoz-api-index`'s, re-exported (`libraries::Table::parse` takes the file's name
   and the mode; `libraries::TABLE` is `libraries::PATH`), and `android::bridges::Bridges` is a folder and KompozR's

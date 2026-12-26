@@ -5,7 +5,7 @@
 //! runs in, `--manifest-path <Cargo.toml>`, or the current folder's). What it needs of KompozR it reads from the
 //! app's resolved dependency graph ([`framework`]'s module documentation): the tool links none of KompozR's crates but
 //! `kompoz-api-index` (std-only), which is where each of KompozR's files the tool reads has its one model and
-//! parser — the versions, tested set and matrix (`compat`), the umbrella's table of libraries ([`libraries`]), the
+//! parser — the versions, tested set and matrix, and whether an app's packages go together (`compat`, its `graph`), the umbrella's table of libraries ([`libraries`]), the
 //! crates of an app's build ([`linked`]), the prebuilt Android bridges' index (`bridges`). The tool has no parser of
 //! its own for any of them: it reads the files of whichever KompozR an app has, as a reader of their format's
 //! version (a newer minor's unknown records left out, a newer major refused with "update the tool").
@@ -15,7 +15,6 @@ pub mod android;
 pub mod browser;
 pub mod check;
 pub mod cli;
-pub mod compat;
 pub mod dev;
 pub mod doctor;
 pub mod framework;

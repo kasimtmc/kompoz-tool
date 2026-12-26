@@ -3,7 +3,7 @@
 //! Rust toolchain and its targets, each platform's tools (Android's SDK, NDK and cargo-ndk; the web's nightly and
 //! browsers; Windows' cross linker and software Vulkan; Linux's packaging tools and system libraries; macOS'
 //! command-line tools), the editors' language server, the prebuilt packages installed — and, in an app's folder,
-//! whether its KompozR packages go together (compat.rs) and what its libraries still lack.
+//! whether its KompozR packages go together (kompoz-api-index's `compat::graph`) and what its libraries still lack.
 //!
 //! Each thing missing says what installs it, as a part `--install` takes (`kompoz doctor --install android`), as
 //! Android Studio's sdkmanager does for its SDK: the commands it runs are shown, and run only when the user says yes
@@ -80,7 +80,7 @@ fn check(area: &str, name: &str, state: State, detail: impl Into<String>, part: 
 pub struct Report {
     pub checks: Vec<Check>,
     /// The app's compatibility report, in an app's folder.
-    pub compat: Option<crate::compat::Report>,
+    pub compat: Option<kompoz_api_index::compat::graph::Report>,
 }
 
 /// A command's first line of output (its version), where it runs.
@@ -439,7 +439,7 @@ fn newer_table(table: &crate::libraries::Table) -> Option<Check> {
 }
 
 /// The app's own checks: its packages' compatibility, its libraries' Android project and prebuilt packages.
-fn app_checks(app: &AppCrate, host: &str) -> Result<(Vec<Check>, crate::compat::Report), String> {
+fn app_checks(app: &AppCrate, host: &str) -> Result<(Vec<Check>, kompoz_api_index::compat::graph::Report), String> {
     let manifest = app.manifest.clone().unwrap_or_else(|| app.dir.join("Cargo.toml"));
     let cargo = std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into());
     let output = crate::windows_dist::cargo_for(&cargo, &app.workspace, Some(&manifest), "metadata")
@@ -450,7 +450,7 @@ fn app_checks(app: &AppCrate, host: &str) -> Result<(Vec<Check>, crate::compat::
         return Err(format!("cargo metadata: {}", String::from_utf8_lossy(&output.stderr).trim()));
     }
     let metadata = kompoz_api_index::json::parse(&String::from_utf8_lossy(&output.stdout))?;
-    let report = crate::compat::check(&metadata);
+    let report = kompoz_api_index::compat::graph::check(&metadata);
     let mut checks = Vec::new();
     checks.push(check(
         "app",
@@ -464,7 +464,7 @@ fn app_checks(app: &AppCrate, host: &str) -> Result<(Vec<Check>, crate::compat::
         None,
     ));
     if let Some(core) = report.cores.last()
-        && let Ok(supported) = crate::compat::requirement(SUPPORTED_FRAMEWORK)
+        && let Ok(supported) = kompoz_api_index::compat::VersionReq::parse(SUPPORTED_FRAMEWORK)
         && !supported.matches(core)
     {
         checks.push(check(
@@ -482,17 +482,12 @@ fn app_checks(app: &AppCrate, host: &str) -> Result<(Vec<Check>, crate::compat::
         checks.push(check);
     }
     let linked = crate::linked::linked(&app.workspace, Some(&manifest), &app.package, host)?;
-    for library in linked.libraries() {
-        for name in crate::repository::needed_by(library, host) {
-            let soname = match name.as_str() {
-                "gstreamer-core" | "gstreamer-good" => Some("libgstreamer-1.0.so.0"),
-                "gstreamer-base" => Some("libgstbase-1.0.so.0"),
-                "wpewebkit" => Some("libWPEWebKit-2.0.so.1"),
-                "libmpv" => Some("libmpv.so.2"),
-                _ => None,
-            };
-            let system_has = soname.is_some_and(|s| crate::package::find_system_library(s).is_some());
-            if !system_has && crate::repository::installed_path(&name, host).is_none() {
+    let os = crate::repository::target_os(host);
+    for c in &linked.crates {
+        let library = c.library.as_deref().unwrap_or(&c.name);
+        for name in c.prebuilt.iter().filter(|(o, _)| o == os).flat_map(|(_, n)| n) {
+            let system_has = system_has(c, os, name, |file| crate::package::find_system_library(file).is_some());
+            if !system_has && crate::repository::installed_path(name, host).is_none() {
                 checks.push(check(
                     "app",
                     &format!("{name} (for {library})"),
@@ -505,6 +500,17 @@ fn app_checks(app: &AppCrate, host: &str) -> Result<(Vec<Check>, crate::compat::
     }
     checks.push(android_note(app));
     Ok((checks, report))
+}
+
+/// Whether the system has what the prebuilt package `name` of crate `c` has on `os`, by the files of the crate's
+/// system libraries (`found`): those the package has (their `shipped`), else — a package with none of its own, as
+/// GStreamer's plugins' beside its core — all those a package of the crate's has.
+fn system_has(c: &crate::linked::LinkedCrate, os: &str, name: &str, found: impl Fn(&str) -> bool) -> bool {
+    let on_os: Vec<&crate::linked::SystemLibrary> =
+        c.system.iter().filter(|s| s.platforms.iter().any(|p| p == os) && s.shipped.is_some()).collect();
+    let own: Vec<_> = on_os.iter().filter(|s| s.shipped.as_deref() == Some(name)).collect();
+    let those: Vec<_> = if own.is_empty() { on_os.iter().collect() } else { own };
+    !those.is_empty() && those.iter().all(|s| s.files.iter().any(|f| found(f)))
 }
 
 /// The KompozR versions this tool knows (it reads their metadata and templates).
@@ -548,7 +554,7 @@ pub fn to_text(r: &Report) -> String {
     }
     if let Some(compat) = &r.compat {
         t.push_str("\nthe app's KompozR packages:\n");
-        t.push_str(&crate::compat::to_text(compat));
+        t.push_str(&kompoz_api_index::compat::graph::to_text(compat));
     }
     let missing = r.checks.iter().filter(|c| c.state == State::Missing).count();
     t.push_str(&format!("\n{missing} missing; `kompoz doctor --install <part>` installs a part (asking first)\n"));
@@ -577,7 +583,7 @@ pub fn to_json(r: &Report) -> String {
         q(env!("CARGO_PKG_VERSION")),
         q(crate::framework::FRAMEWORK_VERSION),
         checks.join(","),
-        r.compat.as_ref().map_or("null".into(), crate::compat::to_json)
+        r.compat.as_ref().map_or("null".into(), kompoz_api_index::compat::graph::to_json)
     )
 }
 
@@ -1067,6 +1073,31 @@ pub fn run(cwd: &Path, args: &[&str]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_prebuilt_package_is_missing_where_the_system_hasnt_what_it_has() {
+        let metadata = r#"{"packages":[{"name":"app","version":"0.1.0","manifest_path":"/a/Cargo.toml"},
+            {"name":"kompoz-gpu","version":"0.4.0","manifest_path":"/k/gpu/Cargo.toml","metadata":{"kompoz":{
+             "prebuilt":{"windows":["lavapipe","vulkan-loader"]},"system":[
+              {"name":"Vulkan loader","platforms":["windows"],"files":["vulkan-1.dll"],"shipped":"vulkan-loader"},
+              {"name":"lavapipe","platforms":["windows"],"files":["vulkan_lvp.dll"],"shipped":"lavapipe"}]}}},
+            {"name":"kompoz-media","version":"0.4.0","manifest_path":"/k/media/Cargo.toml","metadata":{"kompoz":{
+             "prebuilt":{"linux":["gstreamer-core","gstreamer-good"]},"system":[
+              {"name":"GStreamer","platforms":["linux"],"files":["libgstreamer-1.0.so.0"],"shipped":"gstreamer-core"},
+              {"name":"CUDA","platforms":["linux"],"files":["libcuda.so.1"]}]}}}]}"#;
+        let tree = "app v0.1.0 (/a)\nkompoz-gpu v0.4.0 (/k/gpu)\nkompoz-media v0.4.0 (/k/media)\n";
+        let linked = crate::linked::linked_of(metadata, tree, &crate::libraries::Table::default()).unwrap();
+        let of = |name: &str| linked.crates.iter().find(|c| c.name == name).unwrap();
+        let (gpu, media) = (of("kompoz-gpu"), of("kompoz-media"));
+        let only = |files: &'static [&'static str]| move |f: &str| files.contains(&f);
+        // (each package by its own library's files)
+        assert!(super::system_has(gpu, "windows", "vulkan-loader", only(&["vulkan-1.dll"])));
+        assert!(!super::system_has(gpu, "windows", "lavapipe", only(&["vulkan-1.dll"])));
+        // (GStreamer's plugins with its core; CUDA, which no package has, isn't what it looks for)
+        assert!(super::system_has(media, "linux", "gstreamer-good", only(&["libgstreamer-1.0.so.0"])));
+        assert!(!super::system_has(media, "linux", "gstreamer-good", only(&["libcuda.so.1"])));
+        assert!(!super::system_has(media, "windows", "gstreamer-core", only(&["libgstreamer-1.0.so.0"])));
+    }
+
     use super::*;
 
     #[test]
@@ -1106,7 +1137,7 @@ mod tests {
                 check("rust", "rustc", State::Ok, "rustc 1.93.0", None),
                 check("android", "cargo-ndk", State::Missing, "not installed", Some("cargo-ndk")),
             ],
-            compat: Some(crate::compat::Report::default()),
+            compat: Some(kompoz_api_index::compat::graph::Report::default()),
         };
         let text = to_text(&r);
         assert!(

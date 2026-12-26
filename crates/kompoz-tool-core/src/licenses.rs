@@ -9,10 +9,11 @@
 //!   its source (the registry, a Git checkout, a path);
 //! - the patent licenses among them (a crate's PATENTS file: kompoz-av1's, the Alliance for Open Media Patent
 //!   License 1.0), told apart, since a patent grant is not a copyright license;
-//! - the system libraries the app's packages ship or ask the system for, by the KompozR libraries it links and the
-//!   platform: libmpv (GPL-2.0-or-later, shipped in the AppImage, the Flatpak and Windows' folder), GStreamer and WPE
-//!   WebKit (Linux's, LGPL-2.1-or-later), Mesa's lavapipe and Khronos' Vulkan loader (Windows' folder), and the
-//!   prebuilt packages of the tool's repository installed for it (repository.rs).
+//! - the system libraries the app's packages ship or ask the system for: those the crates it links on the target
+//!   load there with a license their manifests name (`[[package.metadata.kompoz.system]]`'s `license`, and `shipped`:
+//!   the prebuilt package that has it) — libmpv (GPL-2.0-or-later, shipped in the AppImage, the Flatpak and Windows'
+//!   folder), GStreamer and WPE WebKit (Linux's, LGPL-2.1-or-later), Mesa's lavapipe and Khronos' Vulkan loader
+//!   (Windows' folder) —, and the prebuilt packages of the tool's repository installed for it (repository.rs).
 //!
 //! `--json` prints the report in the data form an app's "Licences" screen reads (also written as `licenses.json`
 //! with `--out`); `--out <dir>` writes the folder a package ships: `THIRD-PARTY.txt`, `crates/<name>-<version>/`,
@@ -55,7 +56,9 @@ pub struct SystemLibrary {
     pub for_library: String,
     /// Shipped in the app's packages (else the system's: a package's dependency, the user's install).
     pub shipped: String,
-    /// Its license text, where the tool carries it.
+    /// The prebuilt package that has it, where the app's packages ship one.
+    pub package: Option<String>,
+    /// Its license text, where the tool carries it (its prebuilt package's).
     pub text: Option<&'static str>,
 }
 
@@ -164,7 +167,6 @@ pub fn collect(app: &AppCrate, target: &str) -> Result<Report, String> {
         None => (String::new(), String::new()),
     };
     let linked = crate::linked::linked_of(&metadata_text, &tree, &crate::linked::umbrella_table(&metadata)?)?;
-    let libraries: BTreeSet<&str> = linked.libraries();
     let prebuilt =
         crate::repository::installed_for(target).into_iter().map(|p| (p.name, p.version, p.license)).collect();
     Ok(Report {
@@ -174,7 +176,7 @@ pub fn collect(app: &AppCrate, target: &str) -> Result<Report, String> {
         target: target.to_string(),
         framework: framework_notices(&app.workspace, Some(&manifest))?,
         crates,
-        system: system_libraries(&libraries, target),
+        system: system_libraries(&linked, target),
         prebuilt,
     })
 }
@@ -291,68 +293,54 @@ pub fn framework_notices(root: &Path, manifest: Option<&Path>) -> Result<Vec<(St
     Ok(found)
 }
 
-/// The system libraries of the KompozR libraries `libraries` for `target`.
-pub fn system_libraries(libraries: &BTreeSet<&str>, target: &str) -> Vec<SystemLibrary> {
-    let linux = target.contains("-linux-") && !target.contains("android");
-    let windows = target.contains("-windows-");
-    let mut out = Vec::new();
-    let mut add = |name: &str, license: &str, library: &str, shipped: &str, text: Option<&'static str>| {
-        out.push(SystemLibrary {
-            name: name.into(),
-            license: license.into(),
-            for_library: library.into(),
-            shipped: shipped.into(),
-            text,
+/// The system libraries the crates `linked` load on `target` with a license their manifests name, each with where the
+/// app's packages have it: in them where the crate's prebuilt package for the platform has it (`shipped`), else the
+/// system's.
+pub fn system_libraries(linked: &crate::linked::Linked, target: &str) -> Vec<SystemLibrary> {
+    let os = crate::repository::target_os(target);
+    let prebuilt = linked.prebuilt(os);
+    linked
+        .system_libraries(os)
+        .into_iter()
+        .filter_map(|(s, library)| {
+            let license = s.license.clone()?;
+            let package = s.shipped.clone().filter(|p| prebuilt.contains(p));
+            Some(SystemLibrary {
+                name: s.name.clone(),
+                license,
+                for_library: library.to_string(),
+                shipped: shipped_where(package.as_deref(), os).to_string(),
+                text: package.as_deref().and_then(license_text),
+                package,
+            })
         })
-    };
-    if libraries.contains("mpv") && (linux || windows) {
-        add(
-            "libmpv (mpv, FFmpeg and the libraries its build links in)",
-            "GPL-2.0-or-later",
-            "mpv",
-            if linux {
-                "AppImage, Flatpak (the .deb, .rpm and AUR package depend on the system's)"
-            } else {
-                "the folder and .zip"
-            },
-            Some(include_str!("../windows-dist/libmpv.txt")),
-        );
+        .collect()
+}
+
+/// Where the app's packages on `os` have a system library its prebuilt `package` has (none: the system's).
+fn shipped_where(package: Option<&str>, os: &str) -> &'static str {
+    match (package, os) {
+        (Some("libmpv"), "linux") => "AppImage, Flatpak (the .deb, .rpm and AUR package depend on the system's)",
+        (Some(_), "linux") => {
+            "the .tar.gz, AppImage and Flatpak where its prebuilt package is installed for the target (else, and in \
+             the .deb, .rpm and AUR package, the system's)"
+        }
+        (Some("lavapipe" | "vulkan-loader"), "windows") => {
+            "the folder and .zip (unless --no-software-driver or --gpu-backend d3d11)"
+        }
+        (Some(_), "windows") => "the folder and .zip",
+        _ => "the system's",
     }
-    if linux && libraries.contains("media") {
-        add(
-            "GStreamer (core, base, good; bad and libav where installed)",
-            "LGPL-2.1-or-later",
-            "media",
-            "the system's",
-            None,
-        );
+}
+
+/// The license text of a prebuilt package the tool ships, where it carries one.
+fn license_text(package: &str) -> Option<&'static str> {
+    match package {
+        "libmpv" => Some(include_str!("../windows-dist/libmpv.txt")),
+        "lavapipe" => Some(include_str!("../windows-dist/mesa.txt")),
+        "vulkan-loader" => Some(include_str!("../windows-dist/vulkan-loader.txt")),
+        _ => None,
     }
-    if linux && libraries.contains("webview") {
-        add(
-            "WPE WebKit (libwpewebkit-2.0, libWPEBackend-fdo)",
-            "LGPL-2.1-or-later AND BSD-2-Clause",
-            "webview",
-            "the system's",
-            None,
-        );
-    }
-    if windows {
-        add(
-            "Mesa's lavapipe (with LLVM, zlib, Zstandard)",
-            "MIT AND Apache-2.0 WITH LLVM-exception AND Zlib AND BSD-3-Clause",
-            "core",
-            "the folder and .zip (unless --no-software-driver or --gpu-backend d3d11)",
-            Some(include_str!("../windows-dist/mesa.txt")),
-        );
-        add(
-            "Khronos' Vulkan loader (vulkan-1.dll)",
-            "Apache-2.0",
-            "core",
-            "the folder and .zip (unless --no-software-driver or --gpu-backend d3d11)",
-            Some(include_str!("../windows-dist/vulkan-loader.txt")),
-        );
-    }
-    out
 }
 
 /// The report as text.
@@ -376,7 +364,7 @@ pub fn to_text(r: &Report) -> String {
     if !r.system.is_empty() {
         t.push_str("\nSystem libraries:\n");
         for s in &r.system {
-            t.push_str(&format!("  {} ({}): {} — for `{}`; {}\n", s.name, s.license, s.name, s.for_library, s.shipped));
+            t.push_str(&format!("  {} ({}): for `{}`; {}\n", s.name, s.license, s.for_library, s.shipped));
         }
     }
     if !r.prebuilt.is_empty() {
@@ -471,10 +459,8 @@ pub fn write_folder(r: &Report, dir: &Path) -> Result<(), String> {
     }
     for s in &r.system {
         list.push_str(&format!("\n{} ({}): for {}; {}\n", s.name, s.license, s.for_library, s.shipped));
-        if let Some(text) = s.text {
-            let file: String =
-                s.name.chars().take_while(|c| *c != '(').collect::<String>().trim().replace([' ', '\''], "-");
-            write(&dir.join("system").join(format!("{file}.txt")), text.as_bytes())?;
+        if let (Some(text), Some(package)) = (s.text, &s.package) {
+            write(&dir.join("system").join(format!("{package}.txt")), text.as_bytes())?;
         }
     }
     let list = if windows { list.replace('\n', "\r\n") } else { list };
@@ -523,7 +509,7 @@ mod tests {
             target: "x86_64-pc-windows-gnu".into(),
             framework: vec![("LICENSE".into(), "Apache".into())],
             crates: crates[1..].to_vec(),
-            system: system_libraries(&BTreeSet::from(["core", "mpv"]), "x86_64-pc-windows-gnu"),
+            system: system_libraries(&kompozr_linked(&["kompoz-gpu", "kompoz-mpv"]), "x86_64-pc-windows-gnu"),
             prebuilt: vec![("lavapipe".into(), "25.1.0".into(), "MIT".into())],
         };
         let out = dir.join("out");
@@ -537,19 +523,83 @@ mod tests {
         assert_eq!(data.get("crates").as_array().len(), 2);
         assert_eq!(data.get("system").as_array().len(), 3);
         assert_eq!(data.get("prebuilt").as_array()[0].get("name").as_str(), Some("lavapipe"));
+        // (the license texts of the prebuilt packages shipped, by their names)
+        for package in ["lavapipe", "vulkan-loader", "libmpv"] {
+            assert!(out.join("system").join(format!("{package}.txt")).is_file(), "{package}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The crates `names` linked, with their system libraries and prebuilt packages as KompozR's manifests declare them.
+    fn kompozr_linked(names: &[&str]) -> crate::linked::Linked {
+        let packages = [
+            (
+                "kompoz-gpu",
+                r#"{"part":"core","prebuilt":{"windows":["lavapipe","vulkan-loader"]},"system":[
+                    {"name":"Vulkan loader","platforms":["linux","android"],"files":["libvulkan.so.1"]},
+                    {"name":"Vulkan loader","platforms":["windows"],"files":["vulkan-1.dll"],"license":"Apache-2.0",
+                     "shipped":"vulkan-loader"},
+                    {"name":"Mesa's lavapipe","platforms":["windows"],"files":["vulkan_lvp.dll"],
+                     "license":"MIT AND Apache-2.0 WITH LLVM-exception AND Zlib AND BSD-3-Clause","shipped":"lavapipe"}]}"#,
+            ),
+            (
+                "kompoz-mpv",
+                r#"{"part":"library","prebuilt":{"linux":["libmpv"],"windows":["libmpv"]},"system":[
+                    {"name":"libmpv","platforms":["linux","windows","macos"],"files":["libmpv.so.2","libmpv-2.dll"],
+                     "license":"GPL-2.0-or-later","shipped":"libmpv"}]}"#,
+            ),
+            (
+                "kompoz-media",
+                r#"{"part":"library","prebuilt":{"linux":["gstreamer-core","gstreamer-base","gstreamer-good"]},
+                    "system":[{"name":"GStreamer","platforms":["linux"],"files":["libgstreamer-1.0.so.0"],
+                               "license":"LGPL-2.1-or-later","shipped":"gstreamer-core"},
+                              {"name":"CUDA","platforms":["linux"],"files":["libcuda.so.1"]}]}"#,
+            ),
+            (
+                "kompoz-webview",
+                r#"{"part":"library","prebuilt":{"linux":["wpewebkit"]},"system":[
+                    {"name":"WPE WebKit","platforms":["linux"],"files":["libWPEWebKit-2.0.so.1"],
+                     "license":"LGPL-2.1-or-later AND BSD-2-Clause","shipped":"wpewebkit"}]}"#,
+            ),
+        ];
+        let mut metadata =
+            String::from(r#"{"packages":[{"name":"app","version":"0.1.0","manifest_path":"/a/Cargo.toml"}"#);
+        let mut tree = String::from("app v0.1.0 (/a)\n");
+        for (name, kompoz) in packages.iter().filter(|(n, _)| names.contains(n)) {
+            metadata.push_str(&format!(
+                r#",{{"name":"{name}","version":"0.4.0","manifest_path":"/k/{name}/Cargo.toml","metadata":{{"kompoz":{kompoz}}}}}"#
+            ));
+            tree.push_str(&format!("{name} v0.4.0 (/k/{name})\n"));
+        }
+        metadata.push_str("]}");
+        crate::linked::linked_of(&metadata, &tree, &crate::libraries::Table::default()).unwrap()
+    }
+
     #[test]
-    fn system_libraries_follow_the_libraries_and_the_platform() {
+    fn system_libraries_are_the_linked_crates_own_with_a_license() {
         let linux = "x86_64-unknown-linux-gnu";
-        assert!(system_libraries(&BTreeSet::from(["core"]), linux).is_empty());
+        let all = ["kompoz-gpu", "kompoz-mpv", "kompoz-media", "kompoz-webview"];
+        assert!(system_libraries(&kompozr_linked(&["kompoz-gpu"]), linux).is_empty());
         let names = |l: &[&str], t: &str| -> Vec<String> {
-            system_libraries(&l.iter().copied().collect(), t).into_iter().map(|s| s.for_library).collect()
+            system_libraries(&kompozr_linked(l), t).into_iter().map(|s| s.name).collect()
         };
-        assert_eq!(names(&["core", "media", "webview", "mpv"], linux), ["mpv", "media", "webview"]);
-        assert!(names(&["media", "mpv"], "aarch64-linux-android").is_empty());
-        assert!(names(&["media", "mpv"], "wasm32-unknown-unknown").is_empty());
-        assert_eq!(names(&["core"], "x86_64-pc-windows-msvc"), ["core", "core"]);
+        // (CUDA has no license named: not listed)
+        assert_eq!(names(&all, linux), ["libmpv", "GStreamer", "WPE WebKit"]);
+        assert!(names(&all, "aarch64-linux-android").is_empty());
+        assert!(names(&all, "wasm32-unknown-unknown").is_empty());
+        assert_eq!(names(&["kompoz-gpu"], "x86_64-pc-windows-msvc"), ["Vulkan loader", "Mesa's lavapipe"]);
+        let windows = system_libraries(&kompozr_linked(&all), "x86_64-pc-windows-msvc");
+        assert_eq!(windows[0].for_library, "kompoz-gpu");
+        assert_eq!(windows[1].package.as_deref(), Some("lavapipe"));
+        assert!(windows[1].text.is_some() && windows[1].shipped.contains("--no-software-driver"));
+        // (libmpv on macOS: loaded, but no prebuilt package of it there: the system's)
+        let macos = system_libraries(&kompozr_linked(&all), "aarch64-apple-darwin");
+        assert_eq!(
+            (macos[0].name.as_str(), macos[0].shipped.as_str(), macos[0].package.as_deref()),
+            ("libmpv", "the system's", None)
+        );
+        let gstreamer = &system_libraries(&kompozr_linked(&["kompoz-media"]), linux)[0];
+        assert_eq!(gstreamer.package.as_deref(), Some("gstreamer-core"));
+        assert!(gstreamer.text.is_none());
     }
 }

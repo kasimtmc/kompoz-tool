@@ -13,7 +13,7 @@
 //!   KompozR's crates without the umbrella gets the library's crates as dependencies, from where its other KompozR
 //!   crates come (the same checkout's path, the same Git repository and revision, crates.io's version of its core).
 //!   Anything else is a third-party crate, added by `cargo add` (cargo chooses its version), then checked.
-//! - Compatibility: the graph cargo resolves after the change is checked (compat.rs); a library that doesn't go with
+//! - Compatibility: the graph cargo resolves after the change is checked (kompoz-api-index's `compat::graph`); a library that doesn't go with
 //!   the app's core is taken back out, and what to do is said (the newest version that works with the core, or the
 //!   core to update to and which other libraries that affects) — `--force` keeps it anyway.
 //! - Android: the library's Gradle module and its permissions come with its crate (the app's Gradle settings take
@@ -30,6 +30,8 @@
 //! `--dry-run` says what would change and changes nothing; `--json` says it as JSON (the editors' plugins).
 
 use crate::project::AppCrate;
+use kompoz_api_index::compat::Version;
+use kompoz_api_index::compat::graph::{self, Tested};
 use kompoz_api_index::json::Json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -105,21 +107,15 @@ pub struct Framework {
     pub source: Option<InlineTable>,
     /// The core's version in its graph.
     pub core_version: Option<String>,
-    /// KompozR's tested set and compatibility matrix, where the app's KompozR has them (compat.rs).
-    pub set: Option<crate::compat::Set>,
-    pub matrix: Option<crate::compat::Matrix>,
+    /// KompozR's tested set and compatibility matrix, as far as the app's KompozR has them.
+    pub tested: Tested,
 }
 
 impl Framework {
     /// The version of KompozR's `krate` that goes with the app's core: the newest the compatibility matrix has
     /// tested with it, else the tested set's where the set is of that core.
-    pub fn tested_version(&self, krate: &str) -> Option<crate::compat::Version> {
-        let core = crate::compat::version(self.core_version.as_deref()?).ok()?;
-        if let Some(v) = self.matrix.as_ref().and_then(|m| m.newest_for_core(krate, &core)) {
-            return Some(v.clone());
-        }
-        let set = self.set.as_ref().filter(|s| s.core.as_ref() == Some(&core))?;
-        set.krate(krate).map(|c| c.version.clone())
+    pub fn tested_version(&self, krate: &str) -> Option<Version> {
+        self.tested.version_for(krate, &Version::parse(self.core_version.as_deref()?).ok()?)
     }
 
     /// What `name` is for this app.
@@ -217,12 +213,12 @@ pub fn framework_of(manifest_text: &str, metadata: &Json) -> Result<Framework, S
         packages
             .iter()
             .filter(|p| p.get("name").as_str() == Some(name))
-            .filter_map(|p| Some((crate::compat::version(p.get("version").as_str()?).ok()?, p)))
+            .filter_map(|p| Some((Version::parse(p.get("version").as_str()?).ok()?, p)))
             .max_by(|a, b| a.0.cmp(&b.0))
             .map(|(_, p)| p)
     };
     // (what can't be read of them is `kompoz doctor`'s to say)
-    let (set, matrix) = crate::compat::tested(metadata, &mut Vec::new());
+    let tested = graph::tested(metadata, &mut Vec::new());
     let features = match newest("kompoz").map(|p| p.get("features")) {
         Some(Json::Object(members)) => members.iter().map(|(k, v)| (k.clone(), v.strings())).collect(),
         _ => BTreeMap::new(),
@@ -232,9 +228,8 @@ pub fn framework_of(manifest_text: &str, metadata: &Json) -> Result<Framework, S
         table: crate::linked::umbrella_table(metadata)?,
         umbrella,
         source,
-        core_version: newest(crate::compat::CORE_CRATE).and_then(|p| p.get("version").as_str().map(String::from)),
-        set,
-        matrix,
+        core_version: newest(graph::CORE_CRATE).and_then(|p| p.get("version").as_str().map(String::from)),
+        tested,
     })
 }
 
@@ -363,7 +358,7 @@ pub struct Outcome {
     /// Prebuilt packages nothing of the app needs any longer.
     pub packages_unneeded: Vec<(String, String)>,
     pub notes: Vec<String>,
-    pub compat: Option<crate::compat::Report>,
+    pub compat: Option<graph::Report>,
     pub applied: bool,
 }
 
@@ -419,7 +414,7 @@ impl Outcome {
         if let Some(c) = &self.compat
             && !c.is_ok()
         {
-            t.push_str(&crate::compat::to_text(c));
+            t.push_str(&graph::to_text(c));
         }
         t
     }
@@ -457,7 +452,7 @@ impl Outcome {
             pairs(&self.packages),
             pairs(&self.packages_unneeded),
             list(&self.notes),
-            self.compat.as_ref().map_or("null".into(), crate::compat::to_json)
+            self.compat.as_ref().map_or("null".into(), graph::to_json)
         )
     }
 }
@@ -478,14 +473,36 @@ fn metadata_of(app: &AppCrate, manifest: &Path) -> Result<Json, String> {
 fn platform_parts(
     app: &AppCrate,
     manifest: &Path,
-) -> Result<(BTreeSet<String>, BTreeSet<String>, BTreeSet<String>, BTreeSet<String>), String> {
+) -> Result<(BTreeSet<String>, BTreeSet<String>, BTreeSet<String>), String> {
     let android = crate::linked::linked(&app.workspace, Some(manifest), &app.package, crate::linked::ANDROID_TARGET)?;
     let modules = crate::linked::android_modules(&android);
     let permissions = crate::linked::module_permissions(&modules)?;
     let web = crate::linked::linked(&app.workspace, Some(manifest), &app.package, crate::linked::WEB_TARGET)?;
     let web_modules = web.crates.iter().filter(|c| c.web_module.is_some()).map(|c| format!("{}.js", c.name)).collect();
-    let libraries = android.libraries().into_iter().map(String::from).collect();
-    Ok((modules.into_iter().map(|m| m.project).collect(), permissions, web_modules, libraries))
+    Ok((modules.into_iter().map(|m| m.project).collect(), permissions, web_modules))
+}
+
+/// The prebuilt packages the app's crates need on each of `targets` (their manifests' own, prebuilt.rs).
+fn prebuilt_of(app: &AppCrate, manifest: &Path, targets: &[String]) -> Result<Vec<BTreeSet<String>>, String> {
+    targets
+        .iter()
+        .map(|target| {
+            let linked = crate::linked::linked(&app.workspace, Some(manifest), &app.package, target)?;
+            Ok(crate::prebuilt::needed(&linked, target).into_iter().collect())
+        })
+        .collect()
+}
+
+/// The prebuilt packages to install (needed now, not before, not installed: `installed`) and those no longer needed
+/// (needed before, not now, installed).
+fn prebuilt_change(
+    before: &BTreeSet<String>,
+    now: &BTreeSet<String>,
+    installed: impl Fn(&str) -> Option<PathBuf>,
+) -> (Vec<String>, Vec<String>) {
+    let wanted = now.difference(before).filter(|n| installed(n).is_none()).cloned().collect();
+    let unneeded = before.difference(now).filter(|n| installed(n).is_some()).cloned().collect();
+    (wanted, unneeded)
 }
 
 /// The targets whose prebuilt packages matter: the host's and those asked.
@@ -516,7 +533,9 @@ pub fn add_or_remove(cwd: &Path, o: &Options, adding: bool) -> Result<Outcome, S
         .and_then(Item::as_array)
         .map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect())
         .unwrap_or_default();
-    let (modules_before, permissions_before, _, libraries_before) = platform_parts(&app, &manifest)?;
+    let (modules_before, permissions_before, _) = platform_parts(&app, &manifest)?;
+    let targets = targets_of(o);
+    let prebuilt_before = prebuilt_of(&app, &manifest, &targets)?;
     let mut outcome = Outcome::default();
     let mut third_party = Vec::new();
     for name in &o.names {
@@ -595,15 +614,15 @@ pub fn add_or_remove(cwd: &Path, o: &Options, adding: bool) -> Result<Outcome, S
             return Err(format!("cargo add {krate}: {status} (Cargo.toml as it was)"));
         }
     }
-    let checked = metadata_of(&app, &manifest).map(|m| crate::compat::check(&m));
-    let before = crate::compat::check(&metadata);
+    let checked = metadata_of(&app, &manifest).map(|m| graph::check(&m));
+    let before = graph::check(&metadata);
     match checked {
         Err(why) => {
             std::fs::write(&manifest, &before_text).map_err(|e| format!("{}: {e}", manifest.display()))?;
             return Err(format!("cargo can't resolve the app with it: {why}\n(Cargo.toml as it was)"));
         }
         Ok(report) => {
-            let new_problems: Vec<&crate::compat::Problem> =
+            let new_problems: Vec<&graph::Problem> =
                 report.problems.iter().filter(|p| !before.problems.contains(p)).collect();
             if adding && !new_problems.is_empty() && !o.force {
                 std::fs::write(&manifest, &before_text).map_err(|e| format!("{}: {e}", manifest.display()))?;
@@ -619,7 +638,7 @@ pub fn add_or_remove(cwd: &Path, o: &Options, adding: bool) -> Result<Outcome, S
     }
     outcome.applied = true;
     // What came and went with it.
-    let (modules, permissions, web_modules, libraries) = platform_parts(&app, &manifest)?;
+    let (modules, permissions, web_modules) = platform_parts(&app, &manifest)?;
     outcome.android_modules_added = modules.difference(&modules_before).cloned().collect();
     outcome.android_modules_removed = modules_before.difference(&modules).cloned().collect();
     outcome.permissions_added = permissions.difference(&permissions_before).cloned().collect();
@@ -639,26 +658,11 @@ pub fn add_or_remove(cwd: &Path, o: &Options, adding: bool) -> Result<Outcome, S
         outcome.own_permissions_left =
             outcome.permissions_removed.iter().filter(|p| own.contains(*p)).cloned().collect();
     }
-    // The prebuilt packages.
-    let added: BTreeSet<&String> = libraries.difference(&libraries_before).collect();
-    let gone: BTreeSet<&String> = libraries_before.difference(&libraries).collect();
-    for target in targets_of(o) {
-        let mut wanted: Vec<String> = Vec::new();
-        for library in &added {
-            for name in crate::repository::needed_by(library, &target) {
-                if crate::repository::installed_path(&name, &target).is_none() && !wanted.contains(&name) {
-                    wanted.push(name);
-                }
-            }
-        }
-        let still: BTreeSet<String> = libraries.iter().flat_map(|l| crate::repository::needed_by(l, &target)).collect();
-        for library in &gone {
-            for name in crate::repository::needed_by(library, &target) {
-                if !still.contains(&name) && crate::repository::installed_path(&name, &target).is_some() {
-                    outcome.packages_unneeded.push((name, target.clone()));
-                }
-            }
-        }
+    // The prebuilt packages: those the crates added need, those no crate needs any more.
+    let prebuilt = prebuilt_of(&app, &manifest, &targets)?;
+    for ((target, before), now) in targets.into_iter().zip(&prebuilt_before).zip(&prebuilt) {
+        let (wanted, unneeded) = prebuilt_change(before, now, |name| crate::repository::installed_path(name, &target));
+        outcome.packages_unneeded.extend(unneeded.into_iter().map(|name| (name, target.clone())));
         if wanted.is_empty() {
             continue;
         }
@@ -711,6 +715,21 @@ pub fn run(cwd: &Path, args: &[&str], adding: bool) -> Result<(), String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_prebuilt_packages_follow_what_the_crates_need() {
+        let set = |n: &[&str]| -> BTreeSet<String> { n.iter().map(|s| s.to_string()).collect() };
+        let installed = |n: &str| (n == "gstreamer-core" || n == "wpewebkit").then(|| PathBuf::from(n));
+        // (media added beside webview: its packages but those installed; webview's taken away: its own, installed)
+        let (wanted, unneeded) = prebuilt_change(
+            &set(&["wpewebkit"]),
+            &set(&["gstreamer-core", "gstreamer-base", "gstreamer-good"]),
+            installed,
+        );
+        assert_eq!(wanted, ["gstreamer-base", "gstreamer-good"]);
+        assert_eq!(unneeded, ["wpewebkit"]);
+        assert_eq!(prebuilt_change(&set(&["libmpv"]), &set(&["libmpv"]), installed), (vec![], vec![]));
+    }
+
     const MANIFEST: &str = r#"[package]
 name = "my-app"
 version = "0.1.0"
@@ -750,8 +769,7 @@ kompoz-platform = { path = "../KompozR/crates/core/kompoz-platform", default-fea
             umbrella: true,
             source: None,
             core_version: Some("0.3.0".into()),
-            set: None,
-            matrix: None,
+            tested: Tested::default(),
         }
     }
 
@@ -823,15 +841,15 @@ kompoz-platform = { path = "../KompozR/crates/core/kompoz-platform", default-fea
         f.source = Some(InlineTable::new());
         assert_eq!(source_for(&f, "kompoz-media", Path::new("/a")).unwrap().to_string(), r#"{ version = "0.3" }"#);
         // (the version the matrix tested with the app's core, else the set's of that core)
-        f.matrix = Some(
-            crate::compat::Matrix::parse(
+        f.tested.matrix = Some(
+            kompoz_api_index::compat::Matrix::parse(
                 "kompoz-compat-matrix 1\ntested\tkompoz-media\t0.3.0\t0.3.0\ntested\tkompoz-media\t0.3.2\t0.3.0\n\
                  tested\tkompoz-media\t0.4.0\t0.4.0\n",
             )
             .unwrap(),
         );
-        f.set = Some(
-            crate::compat::Set::parse(
+        f.tested.set = Some(
+            kompoz_api_index::compat::Set::parse(
                 "kompoz-set 1\ncore\t0.3.0\ncrate\tkompoz-camera\t0.3.1\tlibrary\tcamera\t0.3.0\n",
             )
             .unwrap(),

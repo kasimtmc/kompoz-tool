@@ -41,8 +41,8 @@
 //! that a desktop doesn't have (`lib/<package>/mpv/`, libraries.rs: kompoz-mpv loads it from beside the program);
 //! the other packages ask the system for it (the .tar.gz's README says to install it).
 //!
-//! The prebuilt packages its KompozR libraries need (GStreamer's for `media`, WPE WebKit for `webview`, libmpv for
-//! `mpv`: `repository::needed_by`), where they are installed in the store for the target (`kompoz add`,
+//! The prebuilt packages its KompozR crates need (GStreamer's for `media`, WPE WebKit for `webview`, libmpv for
+//! `mpv`: the crates' own `[package.metadata.kompoz.prebuilt]`, prebuilt.rs), where they are installed in the store for the target (`kompoz add`,
 //! `kompoz packages install`), are shipped in the .tar.gz, the AppImage and the Flatpak:
 //!
 //! ```text
@@ -266,7 +266,11 @@ pub(crate) fn run(root: &Path, app: &App, o: &Options, out: &Path) -> Result<Vec
     println!("package: the app's KompozR libraries: {}", linked.libraries().into_iter().collect::<Vec<_>>().join(", "));
     // (libmpv shipped in the AppImage and the Flatpak: found here first, so a package isn't made without it; the
     // store's, where it has it)
-    let store_mpv = prebuilt::linux_packages(&["mpv"].into(), &target).0;
+    let mpv_package = mpv_package(&linked);
+    let store_mpv = match &mpv_package {
+        Some(name) => prebuilt::linux_packages(std::slice::from_ref(name), &target).0,
+        None => Vec::new(),
+    };
     let libmpv = if needs.mpv && store_mpv.is_empty() && (o.appimage || o.flatpak != Flatpak::No) {
         Some(libraries::find_library(LIBMPV).ok_or_else(|| {
             format!(
@@ -680,6 +684,16 @@ fn make_appimage(
     )
 }
 
+/// The prebuilt package that has libmpv (kompoz-mpv's system library loaded as `libmpv.so.2`: its `shipped`), where
+/// the app links it.
+fn mpv_package(linked: &crate::linked::Linked) -> Option<String> {
+    linked
+        .system_libraries("linux")
+        .into_iter()
+        .find(|(s, _)| s.files.iter().any(|f| f == LIBMPV))
+        .and_then(|(s, _)| s.shipped.clone())
+}
+
 /// The prebuilt packages shipped with the app (module docs): those of its KompozR libraries installed in the store
 /// for `target` (libmpv only where it plays with it), the missing said; and libmpv to ship from the system, none
 /// where the store's is shipped.
@@ -689,9 +703,11 @@ fn prebuilt_packages(
     target: &str,
     libmpv: Option<PathBuf>,
 ) -> Result<(Vec<(String, PathBuf)>, Option<PathBuf>), String> {
-    let (mut found, missing) = prebuilt::linux_packages(&linked.libraries(), target);
-    found.retain(|(n, _)| n != "libmpv" || needs.mpv);
-    for name in missing.iter().filter(|n| *n != "libmpv" || needs.mpv) {
+    let (mut found, missing) = prebuilt::linux_packages(&prebuilt::needed(linked, target), target);
+    let mpv = mpv_package(linked);
+    let wanted = |n: &String| needs.mpv || mpv.as_ref() != Some(n);
+    found.retain(|(n, _)| wanted(n));
+    for name in missing.iter().filter(|n| wanted(n)) {
         println!(
             "package: the prebuilt package {name} isn't installed for {target} (`kompoz packages install {name} \
              --target {target}`): not shipped, the app uses the system's"

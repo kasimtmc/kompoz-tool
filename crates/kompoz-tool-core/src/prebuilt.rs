@@ -1,5 +1,5 @@
 //! The store's prebuilt packages (repository.rs) as a Linux app runs with them: what of them an app's KompozR
-//! libraries need (`repository::needed_by`), the environment that has the app load them (`kompoz dev` runs the app
+//! crates need (their manifests' `[package.metadata.kompoz.prebuilt]`: [`needed`]), the environment that has the app load them (`kompoz dev` runs the app
 //! with it), and the launcher that sets it in a package (`kompoz package linux`'s .tar.gz, AppImage and Flatpak
 //! ship the packages beside the program, package/linux.rs).
 //!
@@ -12,6 +12,7 @@
 //! packages they depend on by their RUNPATH (`$ORIGIN/../../<dependency>/lib`): the packages sit side by side,
 //! as in the store.
 
+use crate::linked::Linked;
 use crate::repository::{self, INSTALLED_FILE};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -19,22 +20,22 @@ use std::path::{Path, PathBuf};
 /// The folder beside the program in a package that has the packages (`lib/<package>/packages/<name>/`).
 pub const FOLDER: &str = "packages";
 
-/// The packages the app's KompozR `libraries` need on a Linux `target`, in the store: those installed (name, folder),
-/// and the names of those that aren't.
-pub fn linux_packages(libraries: &BTreeSet<&str>, target: &str) -> (Vec<(String, PathBuf)>, Vec<String>) {
-    packages_in(&repository::store(), libraries, target)
+/// The prebuilt packages the crates an app links on `target` need there: their manifests' own
+/// (`[package.metadata.kompoz.prebuilt]`, by the target's OS), in the crates' order.
+pub fn needed(linked: &Linked, target: &str) -> Vec<String> {
+    linked.prebuilt(repository::target_os(target))
 }
 
-pub(crate) fn packages_in(
-    store: &Path,
-    libraries: &BTreeSet<&str>,
-    target: &str,
-) -> (Vec<(String, PathBuf)>, Vec<String>) {
-    let mut names = BTreeSet::new();
-    if repository::target_os(target) == "linux" {
-        for library in libraries {
-            names.extend(repository::needed_by(library, target));
-        }
+/// The prebuilt packages `names` on a Linux `target`, in the store: those installed (name, folder), with those they
+/// depend on, and the names of those that aren't.
+pub fn linux_packages(names: &[String], target: &str) -> (Vec<(String, PathBuf)>, Vec<String>) {
+    packages_in(&repository::store(), names, target)
+}
+
+pub(crate) fn packages_in(store: &Path, names: &[String], target: &str) -> (Vec<(String, PathBuf)>, Vec<String>) {
+    let mut names: BTreeSet<String> = names.iter().cloned().collect();
+    if repository::target_os(target) != "linux" {
+        names.clear();
     }
     // (with the packages they depend on, as their installed records say)
     let (mut found, mut missing) = (Vec::new(), Vec::new());
@@ -164,18 +165,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let target = "x86_64-unknown-linux-gnu";
         fake_store(&root, target, &["gstreamer-core", "gstreamer-base", "wpewebkit", "libmpv"]);
-        let libraries: BTreeSet<&str> = ["core", "media", "webview"].into();
-        let (found, missing) = packages_in(&root, &libraries, target);
+        let owned = |n: &[&str]| -> Vec<String> { n.iter().map(|s| s.to_string()).collect() };
+        let media_and_webview = owned(&["gstreamer-core", "gstreamer-base", "gstreamer-good", "wpewebkit"]);
+        let (found, missing) = packages_in(&root, &media_and_webview, target);
         let names: Vec<&str> = found.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(names, ["gstreamer-base", "gstreamer-core", "wpewebkit"]);
         assert_eq!(missing, ["gstreamer-good"]);
-        // (libmpv is installed, but the app hasn't the mpv library; nothing of it for Windows' target here)
-        assert!(packages_in(&root, &libraries, "x86_64-pc-windows-gnu").0.is_empty());
+        // (libmpv is installed, but the app hasn't asked for it; nothing for Windows' target here)
+        assert!(packages_in(&root, &media_and_webview, "x86_64-pc-windows-gnu").0.is_empty());
         // The packages a package depends on (its installed record's), with it.
         fake_store(&root, target, &["gstreamer-libav"]);
         std::fs::write(root.join(target).join("wpewebkit").join(INSTALLED_FILE), "{\"depends\":[\"gstreamer-libav\"]}")
             .unwrap();
-        let (found, missing) = packages_in(&root, &["webview"].into(), target);
+        let (found, missing) = packages_in(&root, &owned(&["wpewebkit"]), target);
         let names: Vec<&str> = found.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(names, ["gstreamer-libav", "wpewebkit"]);
         assert!(missing.is_empty());
@@ -188,8 +190,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let target = "aarch64-unknown-linux-gnu";
         fake_store(&root, target, &["gstreamer-core", "gstreamer-base", "gstreamer-good", "wpewebkit"]);
-        let libraries: BTreeSet<&str> = ["media", "webview"].into();
-        let (found, _) = packages_in(&root, &libraries, target);
+        let wanted: Vec<String> =
+            ["gstreamer-core", "gstreamer-base", "gstreamer-good", "wpewebkit"].iter().map(|s| s.to_string()).collect();
+        let (found, _) = packages_in(&root, &wanted, target);
         let env = linux_env(&found, Path::new("/r/registry.bin"), Some("/old"));
         let get = |k: &str| env.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone()).unwrap();
         let s = root.join(target).to_string_lossy().into_owned();

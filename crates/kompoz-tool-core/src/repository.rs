@@ -291,20 +291,6 @@ impl Index {
     }
 }
 
-/// The packages a KompozR library needs prebuilt on a target: its crates' own `[package.metadata.kompoz.prebuilt]`
-/// (`<os> = ["name", …]`, os as Rust's `target_os`) where they say, else the tool's table.
-pub fn needed_by(library: &str, target: &str) -> Vec<String> {
-    let os = target_os(target);
-    let names: &[&str] = match (library, os) {
-        ("media", "linux") => &["gstreamer-core", "gstreamer-base", "gstreamer-good"],
-        ("webview", "linux") => &["wpewebkit"],
-        ("mpv", "linux" | "windows") => &["libmpv"],
-        ("core", "windows") => &["lavapipe", "vulkan-loader"],
-        _ => &[],
-    };
-    names.iter().map(|s| s.to_string()).collect()
-}
-
 /// A target's OS (`x86_64-unknown-linux-gnu` → `linux`, `aarch64-linux-android` → `android`).
 pub fn target_os(target: &str) -> &'static str {
     if target.contains("android") {
@@ -922,14 +908,11 @@ mod tests {
     }
 
     #[test]
-    fn libraries_need_their_packages_per_platform() {
-        assert_eq!(
-            needed_by("media", "x86_64-unknown-linux-gnu"),
-            ["gstreamer-core", "gstreamer-base", "gstreamer-good"]
-        );
-        assert!(needed_by("media", "aarch64-linux-android").is_empty());
-        assert_eq!(needed_by("core", "x86_64-pc-windows-msvc"), ["lavapipe", "vulkan-loader"]);
-        assert_eq!(needed_by("webview", "aarch64-unknown-linux-gnu"), ["wpewebkit"]);
+    fn a_targets_os_is_its_platforms_name() {
+        assert_eq!(target_os("x86_64-unknown-linux-gnu"), "linux");
+        assert_eq!(target_os("aarch64-linux-android"), "android");
+        assert_eq!(target_os("x86_64-pc-windows-msvc"), "windows");
+        assert_eq!(target_os("aarch64-apple-darwin"), "macos");
         assert_eq!(target_os("wasm32-unknown-unknown"), "web");
     }
 }

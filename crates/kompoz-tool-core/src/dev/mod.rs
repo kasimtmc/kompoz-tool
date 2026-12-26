@@ -348,7 +348,7 @@ fn prebuilt_env(app: &AppCrate, dir: &Path) -> Vec<(&'static str, String)> {
             return Vec::new();
         }
     };
-    let (found, missing) = crate::prebuilt::linux_packages(&linked.libraries(), &target);
+    let (found, missing) = crate::prebuilt::linux_packages(&crate::prebuilt::needed(&linked, &target), &target);
     for name in &missing {
         println!("dev: the prebuilt package {name} isn't installed for {target}: the app uses the system's");
     }

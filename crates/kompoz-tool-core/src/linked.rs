@@ -29,7 +29,9 @@
 
 use kompoz_api_index::json::{self, Json};
 use kompoz_api_index::libraries::{Mode, Table};
-pub(crate) use kompoz_api_index::linked::{ANDROID_TARGET, GRADLE_LIST, Graph, Linked, WEB_TARGET};
+pub(crate) use kompoz_api_index::linked::{
+    ANDROID_TARGET, GRADLE_LIST, Graph, Linked, LinkedCrate, SystemLibrary, WEB_TARGET,
+};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -85,7 +87,7 @@ pub(crate) fn linked_of(metadata: &str, tree: &str, table: &Table) -> Result<Lin
 /// minor's unknown records are left out, a newer major is the error saying to update the tool) or older (KompozR
 /// 0.4.0's table says no format).
 pub(crate) fn umbrella_table(metadata: &Json) -> Result<Table, String> {
-    match crate::compat::tested_dir(metadata) {
+    match kompoz_api_index::compat::graph::tested_dir(metadata) {
         Some(dir) if dir.join(crate::libraries::FILE).is_file() => Table::of_umbrella(&dir, Mode::Reader),
         _ => Ok(Table::default()),
     }
