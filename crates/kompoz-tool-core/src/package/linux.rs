@@ -205,7 +205,9 @@ fn readme(app: &App, top: &str, mpv: bool, shipped: &[Layout]) -> String {
         ),
         None => String::new(),
     };
-    let mpv = if mpv && !shipped.iter().any(|l| l.name == "libmpv") {
+    // (libmpv's package, or a build of it without codecs' decoders)
+    let is_libmpv = |name: &str| name == prebuilt::LIBMPV_PACKAGE || !prebuilt::libmpv_left_out(name).is_empty();
+    let mpv = if mpv && !shipped.iter().any(|l| is_libmpv(&l.name)) {
         "It plays media with mpv: it needs libmpv (libmpv.so.2: Debian's and Ubuntu's libmpv2, Fedora's mpv-libs,\n\
          Arch's mpv).\n\n"
     } else {
@@ -1062,6 +1064,10 @@ mod tests {
         let shipped = [Layout { name: "libmpv".into(), lib: true, plugins: false, scanner: false }];
         let text = readme(&sample_app(), "top", true, &shipped);
         assert!(!text.contains("libmpv2") && text.contains("ships prebuilt libraries"), "{text}");
+        // (a build without codecs' decoders is libmpv shipped too)
+        let shipped = [Layout { name: "libmpv-no-hevc-vvc".into(), lib: true, plugins: false, scanner: false }];
+        let text = readme(&sample_app(), "top", true, &shipped);
+        assert!(!text.contains("libmpv2") && text.contains("(libmpv-no-hevc-vvc)"), "{text}");
     }
 
     /// The store's packages put into the layout: beside the program, their licenses with the app's, the program
