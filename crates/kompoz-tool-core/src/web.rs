@@ -8,8 +8,10 @@
 //!   [`web_libraries_of`]). The core's files come from where the app's graph has the crates (a path, a git checkout,
 //!   the registry), never from a checkout of KompozR's.
 //!   With `--threads` also the threaded decoding module, decoder-threads.wasm (kompoz-web-decoder built with shared
-//!   memory, in `<target dir>/wasm-threads`): where the page is cross-origin isolated KompozR's decoding worker loads
-//!   it and decodes AV1 and VP9 on several threads.
+//!   memory, in `<target dir>/wasm-threads`, with the codec libraries the app links): where the page is cross-origin
+//!   isolated KompozR's decoding worker loads it and decodes AV1 and VP9 on several threads. An app without a media
+//!   engine (no kompoz-media) gets none: it has nothing to decode. `kompoz package web --threads` puts it in the
+//!   static page's archive.
 //! - `serve [--release] [--port <n>] [--threads]`: built, then served from 127.0.0.1 (8765 unless told) until
 //!   stopped: open the address it prints (the page's query is the app's environment: `?KOMPOZ_SCRIPT=…&LANG=tr_TR`).
 //!   With `--threads` the page is cross-origin isolated (`Cross-Origin-Opener-Policy: same-origin`,
@@ -197,8 +199,11 @@ fn threads_rustflags(rustflags: Option<&str>) -> String {
 }
 
 /// (stage 18) With `threads`, the threaded decoding module (kompoz-web-decoder, built with shared memory in
-/// target/wasm-threads: its own std) put into `dist` as decoder-threads.wasm, which a cross-origin isolated page's
-/// decoding worker loads; without, one an earlier build put there taken away.
+/// `<target dir>/wasm-threads`: its own std) put into `dist` as decoder-threads.wasm, which a cross-origin isolated
+/// page's decoding worker loads; without, one an earlier build put there taken away. The module is built of what the
+/// app links ([`threads_module`]): kompoz-web-decoder from the KompozR the app's graph has kompoz-media from, with
+/// the codec libraries the app links (its features of their names: the worker decodes what the app's own module
+/// decodes); an app without a media engine gets none (it has nothing to decode on threads).
 pub(crate) fn put_threads(
     workspace: &Path,
     target_dir: &Path,
@@ -208,12 +213,21 @@ pub(crate) fn put_threads(
     threads: bool,
 ) -> Result<(), String> {
     let to = dist.join("decoder-threads.wasm");
+    let _ = std::fs::remove_file(&to);
     if !threads {
-        let _ = std::fs::remove_file(&to);
         return Ok(());
     }
+    let linked = crate::linked::linked(workspace, app.manifest.as_deref(), &app.package, crate::linked::WEB_TARGET)?;
+    let Some(module) = threads_module(&linked)? else {
+        println!("web: --threads: {} links no media engine (kompoz-media): no threaded decoding module", app.name);
+        return Ok(());
+    };
+    for codec in &module.left_out {
+        println!(
+            "web: --threads: this KompozR's threaded decoding module has no {codec}: the page decodes it on one thread"
+        );
+    }
     let toolchain = web_toolchain();
-    let target_dir = target_dir.join("wasm-threads");
     let mut cargo = Command::new("cargo");
     cargo
         .current_dir(workspace)
@@ -224,27 +238,74 @@ pub(crate) fn put_threads(
         .env_remove("RUSTFLAGS")
         .env("CARGO_ENCODED_RUSTFLAGS", threads_rustflags(std::env::var("RUSTFLAGS").ok().as_deref()))
         .arg(format!("+{toolchain}"))
-        .args(["build", "-p", "kompoz-web-decoder", "--lib", "--target", "wasm32-unknown-unknown"])
-        .args(["-Zbuild-std=std,panic_unwind", "--target-dir"])
-        .arg(&target_dir);
+        .args(["build", "--lib", "--target", "wasm32-unknown-unknown", "-Zbuild-std=std,panic_unwind"])
+        // (its own manifest, in the KompozR checkout the app's graph has: it is no dependency of the app's)
+        .arg("--manifest-path")
+        .arg(&module.manifest)
+        .arg("--target-dir")
+        .arg(target_dir.join("wasm-threads"));
+    if !module.codecs.is_empty() {
+        cargo.args(["--features", &module.codecs.join(",")]);
+    }
     if release {
         cargo.arg("--release");
     }
-    // (kompoz-web-decoder as the app's graph has it: its lock file's version)
-    if let Some(manifest) = &app.manifest {
-        cargo.arg("--manifest-path").arg(manifest);
-    }
-    println!("web: building the threaded decoding module ({toolchain})");
+    println!("web: building the threaded decoding module ({toolchain}; codecs: {})", module.codecs.join(", "));
     let status = cargo.status().map_err(|e| format!("cargo: {e}"))?;
     if !status.success() {
         return Err("web: the threaded decoding module's build failed".into());
     }
-    let built = target_dir
-        .join("wasm32-unknown-unknown")
-        .join(if release { "release" } else { "debug" })
-        .join("kompoz_web_decoder.wasm");
+    let built = threads_built(target_dir, release);
     std::fs::copy(&built, &to).map_err(|e| format!("{}: {e}", built.display()))?;
     Ok(())
+}
+
+/// Where [`put_threads`] builds the threaded decoding module (`kompoz package web --threads --no-build` takes it
+/// from there).
+pub(crate) fn threads_built(target_dir: &Path, release: bool) -> PathBuf {
+    target_dir
+        .join("wasm-threads/wasm32-unknown-unknown")
+        .join(if release { "release" } else { "debug" })
+        .join("kompoz_web_decoder.wasm")
+}
+
+/// What an app's threaded decoding module is built of.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct ThreadsModule {
+    /// kompoz-web-decoder's manifest.
+    pub manifest: PathBuf,
+    /// The codec libraries the app links that the module has (its features).
+    pub codecs: Vec<String>,
+    /// Those it links that this KompozR's module has no feature of.
+    pub left_out: Vec<String>,
+}
+
+/// The threaded decoding module of an app whose crates are `linked`: kompoz-web-decoder beside its kompoz-media (the
+/// same KompozR checkout: a path's or a Git dependency's), with the codec libraries it links
+/// (`kompoz-media-codec-<family>`, not the codecs' contract) that the module names. None: the app links no
+/// kompoz-media. An error where kompoz-web-decoder isn't beside it.
+pub(crate) fn threads_module(linked: &crate::linked::Linked) -> Result<Option<ThreadsModule>, String> {
+    let Some(media) = linked.crates.iter().find(|c| c.name == "kompoz-media") else { return Ok(None) };
+    let manifest = media.dir.parent().unwrap_or(&media.dir).join("kompoz-web-decoder/Cargo.toml");
+    let text = std::fs::read_to_string(&manifest).map_err(|_| {
+        format!(
+            "web: --threads: no kompoz-web-decoder beside kompoz-media ({}): the threaded decoding module is built \
+             from the KompozR checkout the app takes kompoz-media from (a path or a Git dependency)",
+            media.dir.display()
+        )
+    })?;
+    let mut codecs: Vec<String> = linked
+        .crates
+        .iter()
+        .map(|c| c.name.replace('_', "-"))
+        .filter(|n| n.starts_with("kompoz-media-codec-"))
+        .collect();
+    codecs.sort();
+    codecs.dedup();
+    // (a feature of the module: its optional dependency of that name)
+    let named = |codec: &str| text.lines().any(|l| l.split('=').next().is_some_and(|k| k.trim() == codec));
+    let (codecs, left_out) = codecs.into_iter().partition(|c| named(c));
+    Ok(Some(ThreadsModule { manifest, codecs, left_out }))
 }
 
 /// The page's files and the module `wasm` of `app` put into `dist`: everything the page is, served from one folder —
@@ -771,6 +832,59 @@ mod tests {
         assert!(flags.contains(&"-Clink-arg=--shared-memory") && flags.contains(&"-Clink-arg=--import-memory"));
         assert_eq!(threads_rustflags(None).split('\x1f').count(), THREADS_RUSTFLAGS.len());
         assert_eq!(threads_rustflags(Some("  ")).split('\x1f').count(), THREADS_RUSTFLAGS.len());
+    }
+
+    /// The threaded decoding module of an app: kompoz-web-decoder beside its kompoz-media, with the codec libraries
+    /// it links that the module has a feature of (the contract, kompoz-media-codec, is none); none without
+    /// kompoz-media; an error where the checkout has no kompoz-web-decoder.
+    #[test]
+    fn the_threaded_module_is_built_of_the_apps_media_and_codecs() {
+        use kompoz_api_index::linked::LinkedCrate;
+        let root = std::env::temp_dir().join(format!("kompoz-threads-module-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let libs = root.join("crates/libs");
+        std::fs::create_dir_all(libs.join("kompoz-web-decoder")).unwrap();
+        std::fs::write(
+            libs.join("kompoz-web-decoder/Cargo.toml"),
+            "[package]\nname = \"kompoz-web-decoder\"\n\n[dependencies]\nkompoz-media = { path = \"../kompoz-media\" }\n\
+             kompoz-media-codec-av1 = { path = \"../kompoz-media-codec-av1\", optional = true }\n\
+             kompoz-media-codec-vpx = { path = \"../kompoz-media-codec-vpx\", optional = true }\n",
+        )
+        .unwrap();
+        let krate = |name: &str| LinkedCrate {
+            name: name.into(),
+            version: "0.5.0".into(),
+            dir: libs.join(name),
+            library: None,
+            web_module: None,
+            web_files: Vec::new(),
+        };
+        let linked = |names: &[&str]| crate::linked::Linked { crates: names.iter().map(|n| krate(n)).collect() };
+        let app = linked(&[
+            "app",
+            "kompoz-media",
+            "kompoz-media-codec",
+            "kompoz-media-codec-vpx",
+            "kompoz-media-codec-av1",
+            "kompoz-media-codec-mp4ish",
+        ]);
+        assert_eq!(
+            threads_module(&app).unwrap(),
+            Some(ThreadsModule {
+                manifest: libs.join("kompoz-web-decoder/Cargo.toml"),
+                codecs: vec!["kompoz-media-codec-av1".into(), "kompoz-media-codec-vpx".into()],
+                left_out: vec!["kompoz-media-codec-mp4ish".into()],
+            })
+        );
+        assert_eq!(threads_module(&linked(&["app", "kompoz-platform"])).unwrap(), None);
+        std::fs::remove_dir_all(libs.join("kompoz-web-decoder")).unwrap();
+        let error = threads_module(&linked(&["app", "kompoz-media"])).unwrap_err();
+        assert!(error.contains("no kompoz-web-decoder beside kompoz-media"), "{error}");
+        std::fs::remove_dir_all(&root).unwrap();
+        assert_eq!(
+            threads_built(Path::new("/t"), true),
+            Path::new("/t/wasm-threads/wasm32-unknown-unknown/release/kompoz_web_decoder.wasm")
+        );
     }
 
     #[test]

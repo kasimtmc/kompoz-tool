@@ -26,8 +26,11 @@
 //!     aapt2 and the tool's own dex, zip and signature (android/gradle_free.rs); else (or with --gradle) by the
 //!     app's own android/ Gradle project, or the showcase's hosting the crate's library, Gradle offline unless
 //!     --online (android.rs)
-//! kompoz package web     [common] [--firefox | --webkit]
-//!     the static page (index.html, its JavaScript, the module) as a .zip, served as it is by any server (web.rs)
+//! kompoz package web     [common] [--firefox | --webkit] [--threads]
+//!     the static page (index.html, its JavaScript, the module) as a .zip, served as it is by any server (web.rs);
+//!     with --threads also the threaded decoding module (decoder-threads.wasm, as `kompoz web build --threads`
+//!     builds it), which the page's media decoders use on several threads where the hosting serves the page
+//!     cross-origin isolated
 //!
 //! common: [--package <crate> | --manifest-path <Cargo.toml>] [--bin <name>] [--target <triple>]
 //!         [--profile <name>] [--out <dir>] [--no-build] [--check]
@@ -63,7 +66,7 @@ const USAGE: &str = "usage: kompoz package linux|windows|macos|android|web [--pa
                      --rpm] [--no-aur | --aur] | windows: [--lavapipe <dir>] \
                      [--vulkan-loader <dll>] [--no-software-driver] [--mpv <dll or dir> | --no-mpv] | macos: [--no-dmg] | android: [--abi <abi>]… \
                      [--gradle | --no-gradle] [--bridges <dir>] [--bundle] [--release] [--keystore <file> \
-                     [--key-alias <alias>]] [--online] | web: [--firefox | --webkit]";
+                     [--key-alias <alias>]] [--online] | web: [--firefox | --webkit] [--threads]";
 
 /// Whether the Flatpak is built.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -116,6 +119,8 @@ pub struct Options {
     pub key_alias: Option<String>,
     /// The browser the web page is checked in.
     pub browser: crate::browser::Browser,
+    /// The web: the threaded decoding module in the page too.
+    pub threads: bool,
 }
 
 pub fn parse_options(args: &[&str]) -> Result<Options, String> {
@@ -148,6 +153,7 @@ pub fn parse_options(args: &[&str]) -> Result<Options, String> {
         keystore: None,
         key_alias: None,
         browser: crate::browser::Browser::Chrome,
+        threads: false,
     };
     let mut it = rest.iter();
     while let Some(&arg) = it.next() {
@@ -187,6 +193,7 @@ pub fn parse_options(args: &[&str]) -> Result<Options, String> {
             "--key-alias" if o.platform == "android" => o.key_alias = Some(value()?),
             "--firefox" if o.platform == "web" => o.browser = crate::browser::Browser::Firefox,
             "--webkit" if o.platform == "web" => o.browser = crate::browser::Browser::WebKit,
+            "--threads" if o.platform == "web" => o.threads = true,
             other => return Err(format!("{other}?\n{USAGE}")),
         }
     }
@@ -515,6 +522,9 @@ mod tests {
             (&["x86_64".to_string()][..], &Which::Manifest("app/Cargo.toml".into()))
         );
         assert!(parse_options(&["linux", "--no-dmg"]).is_err());
+        assert!(parse_options(&["web", "--threads"]).unwrap().threads);
+        assert!(!parse_options(&["web"]).unwrap().threads);
+        assert!(parse_options(&["linux", "--threads"]).is_err());
         assert!(parse_options(&["solaris"]).is_err());
         assert!(parse_options(&[]).is_err());
     }
