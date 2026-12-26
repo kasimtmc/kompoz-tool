@@ -891,7 +891,7 @@ mod tests {
     #[test]
     fn the_manifest_installs_the_layout() {
         let text = flatpak_manifest(&sample_app(), "/w/tree", &[]);
-        let manifest = crate::json::parse(&text).expect("JSON");
+        let manifest = kompoz_api_index::json::parse(&text).expect("JSON");
         assert_eq!(manifest.get("id").as_str(), Some("dev.kompozr.showcase"));
         assert_eq!(manifest.get("runtime-version").as_str(), Some(FLATPAK_RUNTIME_VERSION));
         assert_eq!(manifest.get("command").as_str(), Some("showcase"));
@@ -913,7 +913,7 @@ mod tests {
             ]
         );
         let text = flatpak_manifest(&app, "/w/tree", &all);
-        let manifest = crate::json::parse(&text).expect("JSON");
+        let manifest = kompoz_api_index::json::parse(&text).expect("JSON");
         assert!(manifest.get("finish-args").strings().ends_with(&all));
         let module = &manifest.get("modules").as_array()[0];
         assert_eq!(module.get("sources").as_array()[0].get("path").as_str(), Some("/w/tree"));

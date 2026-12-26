@@ -26,8 +26,8 @@
 //! "kompozr-core"` ([`CORE_LINKS`]) makes Cargo refuse two cores as it resolves, and an older graph with two is the
 //! first problem reported.
 
-use crate::json::Json;
 pub use kompoz_api_index::compat::{CORE_LINKS, Finding, Matrix, Part, SET_FILE, Set, Version, VersionReq};
+use kompoz_api_index::json::Json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
@@ -364,7 +364,7 @@ pub fn to_text(r: &Report) -> String {
 
 /// The report as JSON.
 pub fn to_json(r: &Report) -> String {
-    let q = crate::json::quote;
+    let q = kompoz_api_index::json::quote;
     let strings = |v: &[String]| v.iter().map(|s| q(s)).collect::<Vec<_>>().join(",");
     let problems: Vec<String> = r
         .problems
@@ -428,7 +428,7 @@ mod tests {
                 )
             })
             .collect();
-        crate::json::parse(&format!(r#"{{"packages":[{}]}}"#, items.join(","))).unwrap()
+        kompoz_api_index::json::parse(&format!(r#"{{"packages":[{}]}}"#, items.join(","))).unwrap()
     }
 
     const LIBRARY: &str = r#"{"kompoz":{"part":"library","core":"0.3"}}"#;
@@ -457,7 +457,7 @@ mod tests {
         let text = to_text(&r);
         assert!(text.contains("core 0.3.2") && text.contains("✗ kompoz-media 0.4.0"), "{text}");
         assert!(text.contains("  kompoz-camera 0.3.1\n") && !text.contains("(library)"), "{text}");
-        let json = crate::json::parse(&to_json(&r)).unwrap();
+        let json = kompoz_api_index::json::parse(&to_json(&r)).unwrap();
         assert_eq!(json.get("ok").as_bool(), Some(false));
         assert_eq!(json.get("packages").as_array()[1].get("part").as_str(), Some("library"));
     }

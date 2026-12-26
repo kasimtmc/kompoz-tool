@@ -497,7 +497,7 @@ fn target_dir(cargo: &std::ffi::OsStr, root: &Path, manifest: Option<&Path>) -> 
     if !output.status.success() {
         return Err(format!("cargo metadata: {}", String::from_utf8_lossy(&output.stderr)));
     }
-    let metadata = crate::json::parse(&String::from_utf8_lossy(&output.stdout))?;
+    let metadata = kompoz_api_index::json::parse(&String::from_utf8_lossy(&output.stdout))?;
     metadata
         .get("target_directory")
         .as_str()
@@ -653,7 +653,7 @@ fn copy_with_imports(library: &Path, out: &Path, machine: u16, shipped: &mut Vec
 /// files' folder (`share/licenses/<name>/`) and its licence, where it is one.
 fn from_package(path: &Path, name: &str) -> Option<(PathBuf, String)> {
     let dir = path.ancestors().take(3).find(|d| d.join(crate::repository::INSTALLED_FILE).is_file())?;
-    let read = |file: &str| crate::json::parse(&std::fs::read_to_string(dir.join(file)).ok()?).ok();
+    let read = |file: &str| kompoz_api_index::json::parse(&std::fs::read_to_string(dir.join(file)).ok()?).ok();
     let texts = dir.join("share").join("licenses").join(name);
     // (the archive's own word for its target first: libmpv's Windows build is LGPL-3.0-or-later alone, where the
     // index says the license of every target's)
@@ -697,7 +697,7 @@ pub(crate) fn crate_licenses(
         cargo_for(cargo, root, manifest, "metadata").args(["--format-version", "1", "--filter-platform", target]),
         "metadata",
     )?;
-    let mut crates = crate::licenses::crates_of(&tree, &crate::json::parse(&metadata)?);
+    let mut crates = crate::licenses::crates_of(&tree, &kompoz_api_index::json::parse(&metadata)?);
     // (the program's own crate: its licenses are the app's, `--license`)
     crates.retain(|c| c.name != package);
     let dir = into.parent().unwrap_or(into);

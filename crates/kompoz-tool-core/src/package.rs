@@ -422,7 +422,7 @@ pub(crate) fn run_by_script_shot(
         return Err(format!("{shown}: GPU validation errors:\n{log}"));
     }
     let bytes = std::fs::read(shot).map_err(|e| format!("{shown} took no shot ({e}):\n{log}"))?;
-    let picture = crate::png::decode(&bytes).map_err(|e| format!("{}: {e}", shot.display()))?;
+    let picture = kompoz_api_index::png::decode(&bytes).map_err(|e| format!("{}: {e}", shot.display()))?;
     if picture.width == 0 || picture.height == 0 || picture.rgba.chunks(4).all(|p| p == &picture.rgba[..4]) {
         return Err(format!("{}: an empty shot ({}×{}, one color)", shot.display(), picture.width, picture.height));
     }

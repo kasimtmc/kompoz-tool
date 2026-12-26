@@ -192,7 +192,7 @@ fn with_gradle(app: &App, o: &Options, project: &Path, abis: &[String], apk: &Pa
 /// An unsigned bundle with a JAR signature (its entries written again, the signature's first).
 fn sign_bundle(path: &Path, signer: &Signer, name: &str) -> Result<Vec<u8>, String> {
     use crate::android::zip::Entry;
-    let jar = crate::jar::Jar::open(path)?;
+    let jar = kompoz_api_index::jar::Jar::open(path)?;
     let mut files = Vec::new();
     for n in jar.all_names().into_iter().filter(|n| !n.ends_with('/') && !n.starts_with("META-INF/")) {
         let bytes = jar.bytes(&n)?;
@@ -262,7 +262,7 @@ fn check_modules(
 /// `--check`: the APK holds the app's library for each ABI, and its signature verifies (the tool's own v2/v3 check
 /// of what it signed; apksigner too, the SDK's newest build tools', where it is).
 fn check(app: &App, apk: &Path, abis: &[String], ours: bool) -> Result<(), String> {
-    let zip = crate::jar::Jar::open(apk)?;
+    let zip = kompoz_api_index::jar::Jar::open(apk)?;
     let libraries = zip.names("lib/", ".so");
     let library = |abi: &str| format!("lib/{abi}/lib{}.so", app.package.replace('-', "_"));
     for abi in abis {

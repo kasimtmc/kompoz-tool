@@ -47,7 +47,7 @@ pub(crate) fn packages_in(
         let dir = store.join(target).join(&name);
         match std::fs::read_to_string(dir.join(INSTALLED_FILE)) {
             Ok(text) => {
-                if let Ok(record) = crate::json::parse(&text) {
+                if let Ok(record) = kompoz_api_index::json::parse(&text) {
                     for d in record.get("depends").as_array() {
                         if let Some(d) = d.as_str() {
                             todo.push(d.to_string());

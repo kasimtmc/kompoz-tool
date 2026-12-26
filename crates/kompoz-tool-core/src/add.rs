@@ -29,8 +29,8 @@
 //!
 //! `--dry-run` says what would change and changes nothing; `--json` says it as JSON (the editors' plugins).
 
-use crate::json::Json;
 use crate::project::AppCrate;
+use kompoz_api_index::json::Json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -425,7 +425,7 @@ impl Outcome {
     }
 
     pub fn to_json(&self) -> String {
-        let q = crate::json::quote;
+        let q = kompoz_api_index::json::quote;
         let list = |v: &[String]| format!("[{}]", v.iter().map(|s| q(s)).collect::<Vec<_>>().join(","));
         let pairs = |v: &[(String, String)]| {
             format!(
@@ -471,7 +471,7 @@ fn metadata_of(app: &AppCrate, manifest: &Path) -> Result<Json, String> {
     if !output.status.success() {
         return Err(format!("cargo metadata: {}", String::from_utf8_lossy(&output.stderr).trim()));
     }
-    crate::json::parse(&String::from_utf8_lossy(&output.stdout))
+    kompoz_api_index::json::parse(&String::from_utf8_lossy(&output.stdout))
 }
 
 /// The app's Android modules and their permissions (by project path), and its web modules.

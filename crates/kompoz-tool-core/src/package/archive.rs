@@ -208,7 +208,7 @@ pub(crate) fn gzip_at(data: &[u8], time: u64) -> Vec<u8> {
     // (the best compression; made on Unix)
     out.extend_from_slice(&[2, 3]);
     out.extend_from_slice(&miniz_oxide::deflate::compress_to_vec(data, 9));
-    out.extend_from_slice(&crate::png::crc32(data).to_le_bytes());
+    out.extend_from_slice(&kompoz_api_index::png::crc32(data).to_le_bytes());
     out.extend_from_slice(&(data.len() as u32).to_le_bytes());
     out
 }
@@ -260,7 +260,7 @@ pub(crate) fn zip(entries: &[Entry]) -> Result<Vec<u8>, String> {
             Kind::File { mode, .. } | Kind::Bytes { mode, .. } => (0o100_000 | mode, 0),
             Kind::Symlink(_) => (0o120_777, 0),
         };
-        let crc = crate::png::crc32(&data);
+        let crc = kompoz_api_index::png::crc32(&data);
         let deflated = if data.is_empty() { Vec::new() } else { miniz_oxide::deflate::compress_to_vec(&data, 9) };
         let (method, stored): (u16, &[u8]) =
             if !data.is_empty() && deflated.len() < data.len() { (8, &deflated) } else { (0, &data) };

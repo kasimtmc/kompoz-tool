@@ -17,26 +17,21 @@
 //! graph has ([`umbrella_table`]) and the crates' Android modules.
 //!
 //! A crate's platform parts:
-//! - Android: its Gradle module, `android/` beside its manifest (kompoz-platform's is `:kompoz`, the others' their
-//!   crate's name, `:kompoz-camera`), with its manifest's permissions and components — merged into the app's only
-//!   when the module is included. The app's Gradle settings find the same list themselves (`./gradlew` alone), by
-//!   the same rule ([`ANDROID_PREFIX`]), and write it to `build/kompozr-modules.txt`, which `kompoz package
-//!   android --check` compares with this one's.
+//! - Android: its Gradle module, as its manifest declares it (`[package.metadata.kompoz.android]`: `module`, its
+//!   folder; `project`, its Gradle project, else `:<crate>` — kompoz-platform's is `:kompoz`), read by
+//!   kompoz-api-index's `linked`, with its manifest's permissions and components — merged into the app's only when
+//!   the module is included. The app's Gradle settings find the same list themselves (`./gradlew` alone), from the
+//!   same keys, and write it to `build/kompozr-modules.txt` ([`GRADLE_LIST`]), which `kompoz package android
+//!   --check` compares with this one's.
 //! - The web: its JavaScript module, `[package.metadata.kompoz.web]` (`module`, `files`).
 //! - The desktops: what the libraries ask of the system (package/system.rs, package/linux.rs: GStreamer for media,
 //!   WPE WebKit for the WebView, libmpv, polkit, a Flatpak's D-Bus names and devices).
 
-use crate::json::{self, Json};
+use kompoz_api_index::json::{self, Json};
 use kompoz_api_index::libraries::{Mode, Table};
-pub(crate) use kompoz_api_index::linked::{ANDROID_TARGET, Graph, Linked, WEB_TARGET};
+pub(crate) use kompoz_api_index::linked::{ANDROID_TARGET, GRADLE_LIST, Graph, Linked, WEB_TARGET};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-
-/// Which crates' Android modules an app includes (the Gradle settings' rule, said in their comment): a crate of the
-/// app's graph whose name starts with `kompoz` and whose folder has `android/build.gradle.kts`.
-pub(crate) const ANDROID_PREFIX: &str = "kompoz";
-/// The list the app's Gradle settings write (`<project>/build/kompozr-modules.txt`: a crate's name per line).
-pub(crate) const GRADLE_LIST: &str = "build/kompozr-modules.txt";
 
 /// A KompozR crate's Android module.
 #[derive(Debug, Clone, PartialEq)]
@@ -51,27 +46,21 @@ pub(crate) struct AndroidModule {
     pub dir: PathBuf,
 }
 
-/// The Android modules of an app's crates ([`ANDROID_PREFIX`]), by project path.
+/// The Android modules of an app's crates (those their manifests declare), by project path.
 pub(crate) fn android_modules(linked: &Linked) -> Vec<AndroidModule> {
-    let mut modules: Vec<AndroidModule> = linked
-        .crates
-        .iter()
-        .filter(|c| c.name.starts_with(ANDROID_PREFIX) && c.dir.join("android/build.gradle.kts").is_file())
-        .map(|c| AndroidModule {
-            krate: c.name.clone(),
-            project: project_of(&c.name),
-            version: c.version.clone(),
-            dir: c.dir.join("android"),
+    linked
+        .android_modules()
+        .into_iter()
+        .filter_map(|c| {
+            let module = c.android.as_ref()?;
+            Some(AndroidModule {
+                krate: c.name.clone(),
+                project: module.project.clone(),
+                version: c.version.clone(),
+                dir: module.dir.clone(),
+            })
         })
-        .collect();
-    modules.sort_by(|a, b| a.project.cmp(&b.project));
-    modules
-}
-
-/// A KompozR crate's Gradle project path: kompoz-platform's module is `:kompoz` (the one the libraries' modules
-/// compile against), every other its crate's name.
-pub(crate) fn project_of(krate: &str) -> String {
-    if krate == "kompoz-platform" { ":kompoz".to_string() } else { format!(":{krate}") }
+        .collect()
 }
 
 /// The app's crates for `target` (kompoz-api-index's `linked`: `cargo tree` and `cargo metadata` run for the package
@@ -120,15 +109,12 @@ pub(crate) fn available_android_modules(root: &Path, manifest: Option<&Path>) ->
         .as_array()
         .iter()
         .filter_map(|p| {
-            let name = p.get("name").as_str()?;
-            let dir = Path::new(p.get("manifest_path").as_str()?).parent()?;
-            (name.starts_with(ANDROID_PREFIX) && dir.join("android/build.gradle.kts").is_file()).then(|| {
-                AndroidModule {
-                    krate: name.to_string(),
-                    project: project_of(name),
-                    version: p.get("version").as_str().unwrap_or_default().to_string(),
-                    dir: dir.join("android"),
-                }
+            let module = kompoz_api_index::linked::android_module(p)?;
+            Some(AndroidModule {
+                krate: p.get("name").as_str()?.to_string(),
+                project: module.project,
+                version: p.get("version").as_str().unwrap_or_default().to_string(),
+                dir: module.dir,
             })
         })
         .collect();
@@ -188,12 +174,21 @@ mod tests {
             let rel = crate::framework::relative(&crate::framework::crate_dir(root, c).unwrap(), root);
             let rel = rel.to_string_lossy().replace('\\', "/");
             let manifest = std::fs::read_to_string(root.join(&rel).join("Cargo.toml")).unwrap();
-            let web = if manifest.contains("[package.metadata.kompoz.web]") {
-                r#"{"kompoz":{"web":{"module":"src/web/x.js"}}}"#
-            } else {
-                "null"
-            };
-            packages.push(package(c, root.join(&rel), web));
+            // (the keys its manifest has, as cargo metadata gives them)
+            let mut kompoz = Vec::new();
+            if manifest.contains("[package.metadata.kompoz.web]") {
+                kompoz.push(r#""web":{"module":"src/web/x.js"}"#.to_string());
+            }
+            if manifest.contains("[package.metadata.kompoz.android]") {
+                let project = manifest
+                    .lines()
+                    .find_map(|l| l.strip_prefix("project = "))
+                    .map(|p| format!(r#","project":{p}"#))
+                    .unwrap_or_default();
+                kompoz.push(format!(r#""android":{{"module":"android"{project}}}"#));
+            }
+            let meta = format!(r#"{{"kompoz":{{{}}}}}"#, kompoz.join(","));
+            packages.push(package(c, root.join(&rel), &meta));
             tree.push_str(&format!("{c} v0.3.0 (/w/{rel})\n{c} v0.3.0 (/w/{rel}) (*)\n"));
         }
         // (a registry crate: no KompozR library's)
@@ -264,12 +259,15 @@ mod tests {
         assert_eq!(android_modules(&counter).iter().map(|m| m.project.as_str()).collect::<Vec<_>>(), [":kompoz"]);
         let web = linked(&root, None, "counter", WEB_TARGET).unwrap();
         assert!(web.crates.iter().all(|c| c.web_module.is_none()), "{:?}", web.crates);
-        // (every library with an Android module: the crates' android/ folders)
+        // (every library with an Android module: the crates' android/ folders, kompoz-platform's as `:kompoz`)
         let showcase = linked(&root, None, "showcase", ANDROID_TARGET).unwrap();
         let all: BTreeSet<String> = crate_dirs(&root)
             .into_iter()
             .filter(|d| d.join("android/build.gradle.kts").is_file())
-            .map(|d| project_of(&d.file_name().unwrap().to_string_lossy()))
+            .map(|d| match d.file_name().unwrap().to_string_lossy().as_ref() {
+                "kompoz-platform" => ":kompoz".to_string(),
+                name => format!(":{name}"),
+            })
             .collect();
         let modules: BTreeSet<String> = android_modules(&showcase).into_iter().map(|m| m.project).collect();
         assert_eq!(modules, all);

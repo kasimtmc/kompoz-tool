@@ -18,8 +18,8 @@
 //! with `--out`); `--out <dir>` writes the folder a package ships: `THIRD-PARTY.txt`, `crates/<name>-<version>/`,
 //! `PATENTS/`, `KompozR/`, `system/`.
 
-use crate::json::{self, Json};
 use crate::project::AppCrate;
+use kompoz_api_index::json::{self, Json};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;

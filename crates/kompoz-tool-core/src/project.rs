@@ -6,7 +6,7 @@
 //! what `dev` watches), its target directory (where `dev` keeps a session's files), its `[package.metadata.kompoz]`
 //! id (an app's own Android project's application id).
 
-use crate::json::{self, Json};
+use kompoz_api_index::json::{self, Json};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -121,14 +121,16 @@ fn of_metadata(metadata: &Json, package: Option<&str>, manifest: Option<PathBuf>
     })?;
     let text = |j: &Json, key: &str| j.get(key).as_str().map(PathBuf::from).ok_or(format!("cargo metadata: no {key}"));
     let package_manifest = text(p, "manifest_path")?;
+    // (the app's table by the manifest standard's keys; a value it refuses is the packaging's error to say, not here)
+    let app = kompoz_api_index::manifest::App::read("", p.get("metadata").get("kompoz")).unwrap_or_default();
     Ok(AppCrate {
         package: p.get("name").as_str().unwrap_or_default().to_string(),
         manifest,
         dir: package_manifest.parent().map(Path::to_path_buf).unwrap_or_default(),
         workspace: text(metadata, "workspace_root")?,
         target_dir: text(metadata, "target_directory")?,
-        id: p.get("metadata").get("kompoz").get("id").as_str().map(String::from),
-        name: p.get("metadata").get("kompoz").get("name").as_str().map(String::from),
+        id: app.id,
+        name: app.name,
         version: p.get("version").as_str().unwrap_or_default().to_string(),
     })
 }

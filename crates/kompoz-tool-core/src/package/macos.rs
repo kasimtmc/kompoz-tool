@@ -219,13 +219,13 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let mut icons = Vec::new();
         for size in [16u32, 48, 256] {
-            let picture = crate::png::Picture {
+            let picture = kompoz_api_index::png::Picture {
                 width: size as usize,
                 height: size as usize,
                 rgba: vec![9; (size * size * 4) as usize],
             };
             let path = dir.join(format!("{size}.png"));
-            std::fs::write(&path, crate::png::encode(&picture)).unwrap();
+            std::fs::write(&path, kompoz_api_index::png::encode(&picture)).unwrap();
             icons.push(Icon { size, path });
         }
         let bytes = icns(&icons).unwrap();
@@ -252,7 +252,7 @@ mod tests {
             info_plist(&sample_app(), true)
                 .contains("<key>NSCameraUsageDescription</key>\n\t<string>KompozR Showcase uses the camera.</string>")
         );
-        let root = crate::xml::parse(&text).expect("well-formed");
+        let root = kompoz_api_index::xml::parse(&text).expect("well-formed");
         let dict = root.element("dict").unwrap();
         let children: Vec<_> = dict.elements().collect();
         let value = |key: &str| {

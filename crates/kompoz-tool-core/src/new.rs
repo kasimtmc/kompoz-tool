@@ -29,7 +29,7 @@
 //! shipping.
 
 use crate::framework::{self, Source, toml_text};
-use crate::png::{self, Picture};
+use kompoz_api_index::png::{self, Picture};
 use std::path::{Path, PathBuf};
 
 const CARGO_TOML: &str = include_str!("../templates/new/Cargo.toml.in");

@@ -449,7 +449,7 @@ fn app_checks(app: &AppCrate, host: &str) -> Result<(Vec<Check>, crate::compat::
     if !output.status.success() {
         return Err(format!("cargo metadata: {}", String::from_utf8_lossy(&output.stderr).trim()));
     }
-    let metadata = crate::json::parse(&String::from_utf8_lossy(&output.stdout))?;
+    let metadata = kompoz_api_index::json::parse(&String::from_utf8_lossy(&output.stdout))?;
     let report = crate::compat::check(&metadata);
     let mut checks = Vec::new();
     checks.push(check(
@@ -557,7 +557,7 @@ pub fn to_text(r: &Report) -> String {
 
 /// The report as JSON (the editors' plugins read it).
 pub fn to_json(r: &Report) -> String {
-    let q = crate::json::quote;
+    let q = kompoz_api_index::json::quote;
     let checks: Vec<String> = r
         .checks
         .iter()
@@ -740,7 +740,7 @@ impl SysInfo {
 
     /// The same as JSON (`--sysinfo --json`: the editors' plugins put it in an issue).
     pub fn to_json(&self) -> String {
-        let q = crate::json::quote;
+        let q = kompoz_api_index::json::quote;
         let facts: Vec<String> =
             self.facts.iter().map(|(k, v)| format!("{{\"name\":{},\"value\":{}}}", q(k), q(v))).collect();
         let app = self.app_info.as_ref().map_or("null".to_string(), |lines| {
@@ -1115,7 +1115,7 @@ mod tests {
             "{text}"
         );
         assert!(text.contains("1 missing"));
-        let json = crate::json::parse(&to_json(&r)).unwrap();
+        let json = kompoz_api_index::json::parse(&to_json(&r)).unwrap();
         assert_eq!(json.get("checks").as_array()[1].get("state").as_str(), Some("missing"));
         assert_eq!(json.get("checks").as_array()[1].get("part").as_str(), Some("cargo-ndk"));
         assert_eq!(json.get("compat").get("ok").as_bool(), Some(true));

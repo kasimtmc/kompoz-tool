@@ -54,7 +54,8 @@ pub(crate) fn run(root: &Path, app: &App, o: &Options, out: &Path) -> Result<Vec
             o.browser,
         )?;
         let shot = run.join("check.png");
-        let picture = crate::png::decode(&std::fs::read(&shot).map_err(|e| format!("{}: {e}", shot.display()))?)?;
+        let picture =
+            kompoz_api_index::png::decode(&std::fs::read(&shot).map_err(|e| format!("{}: {e}", shot.display()))?)?;
         println!("package: checked: the page ran in the browser, its shot {}×{}", picture.width, picture.height);
     }
     Ok(vec![zip])

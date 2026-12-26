@@ -26,7 +26,7 @@ use super::dex;
 use super::keystore::Signer;
 use super::manifest;
 use super::zip::{self, Entry};
-use crate::xml::Element;
+use kompoz_api_index::xml::Element;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -417,7 +417,7 @@ pub fn build(input: &Input) -> Result<Output, String> {
 
     // the manifest
     let parse_manifest = |path: &Path| -> Result<Element, String> {
-        crate::xml::parse(&std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?)
+        kompoz_api_index::xml::parse(&std::fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?)
             .map_err(|e| format!("{}: {e}", path.display()))
     };
     let app_manifest = parse_manifest(&main.join("AndroidManifest.xml"))?;
@@ -442,8 +442,10 @@ pub fn build(input: &Input) -> Result<Output, String> {
         ("kompozrLibrary", input.library.as_str()),
     ];
     let mut merged = manifest::merge(&app_manifest, &libraries, &values)?;
-    if let Some(crate::xml::Node::Element(application)) =
-        merged.children.iter_mut().find(|n| matches!(n, crate::xml::Node::Element(e) if e.name == "application"))
+    if let Some(kompoz_api_index::xml::Node::Element(application)) = merged
+        .children
+        .iter_mut()
+        .find(|n| matches!(n, kompoz_api_index::xml::Node::Element(e) if e.name == "application"))
         && application.attribute("android:extractNativeLibs").is_none()
     {
         application.attributes.push(("android:extractNativeLibs".into(), "false".into()));
@@ -583,7 +585,7 @@ pub fn build(input: &Input) -> Result<Output, String> {
     }
 
     // the APK
-    let linked_zip = crate::jar::Jar::open(&linked)?;
+    let linked_zip = kompoz_api_index::jar::Jar::open(&linked)?;
     let mut entries = vec![Entry::deflated("AndroidManifest.xml", linked_zip.bytes("AndroidManifest.xml")?)];
     for (i, bytes) in dex_files.iter().enumerate() {
         entries.push(Entry::stored(dex_name(i), bytes.clone(), 4));
@@ -614,7 +616,7 @@ pub fn build(input: &Input) -> Result<Output, String> {
 
     // the bundle
     let bundle = if input.bundle {
-        let proto = crate::jar::Jar::open(&link(true)?)?;
+        let proto = kompoz_api_index::jar::Jar::open(&link(true)?)?;
         let mut files: Vec<(String, Vec<u8>)> = Vec::new();
         files.push(("base/manifest/AndroidManifest.xml".into(), proto.bytes("AndroidManifest.xml")?));
         for name in proto.all_names() {

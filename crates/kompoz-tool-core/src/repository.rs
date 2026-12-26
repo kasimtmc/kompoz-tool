@@ -41,7 +41,7 @@
 //! Nothing is downloaded without the user asking for it: `add` says what it fetches (and `--no-fetch` doesn't), the
 //! commands that install ask first unless `--yes`.
 
-use crate::json;
+use kompoz_api_index::json;
 use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};

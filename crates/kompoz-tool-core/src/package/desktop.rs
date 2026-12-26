@@ -30,7 +30,7 @@ pub(crate) fn desktop_entry(app: &App, exec: &str) -> String {
         entry_value(&app.name),
         entry_value(&app.summary),
         exec_value(exec),
-        app.opens.field_code(),
+        super::app::field_code(app.opens),
         app.id,
         app.id,
     )
@@ -170,7 +170,7 @@ pub(crate) mod tests {
     #[test]
     fn the_metainfo_is_xml_with_the_apps_facts() {
         let text = metainfo(&sample_app());
-        let root = crate::xml::parse(&text).expect("well-formed");
+        let root = kompoz_api_index::xml::parse(&text).expect("well-formed");
         assert_eq!(root.name, "component");
         assert_eq!(root.element("id").map(|e| e.text()).as_deref(), Some("dev.kompozr.showcase"));
         assert_eq!(

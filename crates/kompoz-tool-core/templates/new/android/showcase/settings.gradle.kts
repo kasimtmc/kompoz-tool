@@ -30,10 +30,11 @@ val kompozrManifest: File = rootDir.resolve("../../../Cargo.toml").canonicalFile
 // KompozR's Android side, as the app's build has it (stage 20: an app ships only the KompozR libraries it added).
 // `cargo tree` lists the crates the app's library links on Android (its features as its Cargo.toml enables them:
 // `kompoz` with `camera`, or kompoz-camera depended on directly), `cargo metadata` where each one is (a path's
-// folder, a git checkout's); each of them whose name starts with `kompoz` and that has an android/ module beside its
-// manifest is included — kompoz-platform's as `:kompoz` (KompozActivity, what every module compiles against), every
-// other under its crate's name (`:kompoz-media`, `:kompoz-camera`, …) — and the app depends on each
-// (app/build.gradle.kts: `kompozrModules`). A module's manifest (its permissions, services, receivers) is merged
+// folder, a git checkout's) and its Android module: each that declares one in its manifest
+// (`[package.metadata.kompoz.android]`: `module`, its folder, a Gradle module's; `project`, its Gradle project's path,
+// else `:<crate>` — kompoz-platform's is `:kompoz`, KompozActivity, what every module compiles against) is included,
+// and the app depends on each (app/build.gradle.kts: `kompozrModules`). The kompoz tool reads the same keys
+// (kompoz-api-index's `linked`). A module's manifest (its permissions, services, receivers) is merged
 // into the app's only when it is included: an app without the camera asks for no CAMERA. The list is written to
 // build/kompozr-modules.txt, a crate's name per line (`kompoz package android --check` compares it with the kompoz
 // tool's own). The same block is in the settings `kompoz new --android` writes.
@@ -54,12 +55,18 @@ val kompozrModules: List<Triple<String, String, File>> = run {
     val packages = (groovy.json.JsonSlurper().parseText(
         cargo("metadata", "--format-version", "1", "--filter-platform", "aarch64-linux-android")
     ) as Map<String, Any?>)["packages"] as List<Map<String, Any?>>
-    packages.map { it["name"] as String to it }
-        .filter { (name, p) -> name.startsWith("kompoz") && (name to p["version"] as String) in linked }
-        .map { (name, p) -> name to File(p["manifest_path"] as String).parentFile.resolve("android") }
-        .filter { (_, dir) -> dir.resolve("build.gradle.kts").isFile }
+    @Suppress("UNCHECKED_CAST")
+    fun android(p: Map<String, Any?>): Map<String, Any?>? =
+        ((p["metadata"] as? Map<String, Any?>)?.get("kompoz") as? Map<String, Any?>)?.get("android") as? Map<String, Any?>
+    packages.filter { (it["name"] as String to it["version"] as String) in linked }
+        .mapNotNull { p ->
+            val name = p["name"] as String
+            val module = android(p)?.get("module") as? String ?: return@mapNotNull null
+            val dir = File(p["manifest_path"] as String).parentFile.resolve(module)
+            val project = android(p)?.get("project") as? String ?: ":$name"
+            Triple(name, project, dir).takeIf { dir.resolve("build.gradle.kts").isFile }
+        }
         .distinctBy { it.first }
-        .map { (name, dir) -> Triple(name, if (name == "kompoz-platform") ":kompoz" else ":$name", dir) }
         .sortedBy { it.second }
 }
 rootDir.resolve("build").mkdirs()

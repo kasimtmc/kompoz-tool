@@ -97,6 +97,15 @@ runs this tool.
   failing; ARMv7's packages (WPE WebKit, GStreamer) are verified too, in an emulated armhf Ubuntu 24.04 container,
   installed by the runner's tool into a store mounted at the same path (`verify-linux.sh --installed`). The
   gstreamer-libav package's summary says FFmpeg is linked into its plugin (it was "shared").
+- `windows-dist`: a program importing MinGW's `libstdc++-6.dll` is told how KompozR's build helper links that
+  runtime in (`kompoz_platform::build::windows_resources` with MinGW-w64's `g++` for the target).
+- No copies of KompozR's readers (kompoz-api-index pinned at KompozR 5ec4e73e): JSON, XML, zip and PNG are the
+  index's (`json`, `xml`, and with its `archives` feature `jar`, `png`); an app's `[package.metadata.kompoz]` is
+  read by the manifest standard's keys (`manifest::App::read`: the id, MIME types and `opens` checked there;
+  `Opens` is the standard's); libmpv's shipped folder and list are the index's names (`shipped`); the Android
+  modules an app includes are those its crates' manifests declare (`android.module`, `android.project`), no longer
+  a `kompoz` name prefix and kompoz-platform's special case, as the Gradle settings `kompoz new --android` writes
+  now read them too. `kompoz-tool-core`'s `json`, `xml`, `jar` and `png` modules are gone (use the index's).
 - `kompoz-tool-core`: all of the above as a Rust API, for editor plugins and developer tools. Its `libraries`
   and `sha256` modules are now `kompoz-api-index`'s, re-exported (`libraries::Table::parse` takes the file's name
   and the mode; `libraries::TABLE` is `libraries::PATH`), and `android::bridges::Bridges` is a folder and KompozR's

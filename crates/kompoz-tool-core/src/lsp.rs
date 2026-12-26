@@ -79,7 +79,7 @@ pub fn checkout_of_app(dir: &Path) -> Option<PathBuf> {
     if !output.status.success() {
         return None;
     }
-    let metadata = crate::json::parse(&String::from_utf8_lossy(&output.stdout)).ok()?;
+    let metadata = kompoz_api_index::json::parse(&String::from_utf8_lossy(&output.stdout)).ok()?;
     metadata.get("packages").as_array().iter().find_map(|p| {
         let name = p.get("name").as_str()?;
         if name != "kompoz" && name != "kompoz-platform" {

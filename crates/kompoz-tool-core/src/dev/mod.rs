@@ -178,7 +178,7 @@ pub fn watched_dirs(app: &AppCrate) -> Result<Vec<PathBuf>, String> {
 /// The directories of the packages of `cargo metadata`'s JSON that come from a path (no `source`: the workspace's
 /// own, and path dependencies), not from a registry or Git.
 fn path_package_dirs(json: &str) -> Result<Vec<PathBuf>, String> {
-    let metadata = crate::json::parse(json)?;
+    let metadata = kompoz_api_index::json::parse(json)?;
     Ok(metadata
         .get("packages")
         .as_array()

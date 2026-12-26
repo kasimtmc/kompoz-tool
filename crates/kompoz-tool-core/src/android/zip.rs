@@ -34,7 +34,7 @@ pub fn write(entries: &[Entry]) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     let mut central = Vec::new();
     for e in entries {
-        let crc = crate::png::crc32(&e.data);
+        let crc = kompoz_api_index::png::crc32(&e.data);
         let deflated;
         let (method, stored): (u16, &[u8]) = if e.deflate && !e.data.is_empty() {
             deflated = miniz_oxide::deflate::compress_to_vec(&e.data, 9);
@@ -121,7 +121,7 @@ mod tests {
         let zip = write(&entries).unwrap();
         let dir = std::env::temp_dir().join(format!("kompoz-zip-{}.zip", std::process::id()));
         std::fs::write(&dir, &zip).unwrap();
-        let jar = crate::jar::Jar::open(&dir).unwrap();
+        let jar = kompoz_api_index::jar::Jar::open(&dir).unwrap();
         for e in &entries {
             assert_eq!(jar.bytes(&e.name).unwrap(), e.data);
         }

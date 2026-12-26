@@ -15,7 +15,7 @@
 //! - placeholders filled: `${applicationId}` and the ones the app's Gradle build fills (`${kompozrLabel}`,
 //!   `${kompozrLibrary}`), any other an error (as Gradle's merger makes it).
 
-use crate::xml::{Element, Node};
+use kompoz_api_index::xml::{Element, Node};
 
 /// Elements a manifest has once by name.
 const KEYED: &[&str] = &[
@@ -284,7 +284,7 @@ pub fn permissions(e: &Element) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::xml::parse;
+    use kompoz_api_index::xml::parse;
 
     #[test]
     fn libraries_merge_into_the_app() {

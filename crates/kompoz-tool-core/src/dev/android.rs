@@ -431,7 +431,7 @@ mod tests {
         assert_eq!(apk, place.join("target/kompoz/android-dev/my-app/my-app-debug.apk"));
         let bytes = std::fs::read(&apk).unwrap();
         crate::android::sign::verify_apk(&bytes).unwrap();
-        let names = crate::jar::Jar::open(&apk).unwrap().all_names();
+        let names = kompoz_api_index::jar::Jar::open(&apk).unwrap().all_names();
         for name in ["AndroidManifest.xml", "classes.dex", "resources.arsc", "lib/x86_64/libmy_app.so"] {
             assert!(names.iter().any(|n| n == name), "{name}: {names:?}");
         }

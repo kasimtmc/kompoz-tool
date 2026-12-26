@@ -29,7 +29,8 @@
 //! windows are then known by it (Wayland's app_id, X11's WM_CLASS, Windows' AppUserModelID), which the desktop
 //! entry's name and `StartupWMClass` are; in a Flatpak the sandbox's id is the app's whatever it says.
 
-use crate::json::{self, Json};
+use kompoz_api_index::json::{self, Json};
+use kompoz_api_index::manifest;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -85,25 +86,16 @@ pub(crate) struct App {
     pub maintainer: Option<String>,
 }
 
-/// What the desktop gives the program as it opens files with it: the desktop entry's Exec field code.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum Opens {
-    /// Nothing (no field code).
-    Nothing,
-    /// The files' paths, several at once (`%F`).
-    Files,
-    /// Their URIs, several at once (`%U`: links and files a desktop has as URIs).
-    Uris,
-}
+/// What the desktop gives the program as it opens files with it: the desktop entry's Exec field code (nothing, the
+/// files' paths `%F`, their URIs `%U`) — the manifest standard's `opens`.
+pub(crate) use kompoz_api_index::manifest::Opens;
 
-impl Opens {
-    /// The Exec field code.
-    pub fn field_code(self) -> &'static str {
-        match self {
-            Opens::Nothing => "",
-            Opens::Files => " %F",
-            Opens::Uris => " %U",
-        }
+/// The Exec field code of what the program is given.
+pub(crate) fn field_code(opens: Opens) -> &'static str {
+    match opens {
+        Opens::Nothing => "",
+        Opens::Files => " %F",
+        Opens::Uris => " %U",
     }
 }
 
@@ -194,11 +186,11 @@ fn from_metadata(p: &Json, target_dir: PathBuf, in_kompozr: bool, bin: Option<&s
             .cloned()
             .ok_or_else(|| format!("{package} has no program to ship"))?,
     };
-    let kompoz = p.get("metadata").get("kompoz");
-    let meta = |key: &str| kompoz.get(key).as_str().map(String::from);
+    // (the table read by KompozR's manifest standard: its keys, and the values they take)
+    let kompoz = manifest::App::read(&package, p.get("metadata").get("kompoz"))?;
     let description = text("description");
     // (KompozR's own apps are KompozR's; any other app names itself: an id is its publisher's)
-    let id = match meta("id") {
+    let id = match kompoz.id.clone() {
         Some(id) => id,
         None if in_kompozr => format!("dev.kompozr.{}", package.replace('-', "_")),
         None => {
@@ -210,13 +202,10 @@ fn from_metadata(p: &Json, target_dir: PathBuf, in_kompozr: bool, bin: Option<&s
         }
     };
     validate_id(&id)?;
-    let name = meta("name").unwrap_or_else(|| capitalized(&package));
-    let summary = meta("summary").unwrap_or_else(|| first_sentence(&description, &name));
-    let developer = meta("developer").unwrap_or_else(|| developer_of(&id));
-    let icon_paths: Vec<String> = match kompoz.get("icons") {
-        Json::Array(_) => kompoz.get("icons").strings(),
-        _ => default_icons(&dir),
-    };
+    let name = kompoz.name.clone().unwrap_or_else(|| capitalized(&package));
+    let summary = kompoz.summary.clone().unwrap_or_else(|| first_sentence(&description, &name));
+    let developer = kompoz.developer.clone().unwrap_or_else(|| developer_of(&id));
+    let icon_paths: Vec<String> = kompoz.icons.clone().unwrap_or_else(|| default_icons(&dir));
     let mut icons = Vec::new();
     for path in icon_paths {
         let full = dir.join(&path);
@@ -229,33 +218,18 @@ fn from_metadata(p: &Json, target_dir: PathBuf, in_kompozr: bool, bin: Option<&s
     }
     icons.sort_by_key(|i| i.size);
     icons.dedup_by_key(|i| i.size);
-    let mut categories = kompoz.get("categories").strings();
+    let mut categories = kompoz.categories.clone();
     if categories.is_empty() {
         categories.push("Utility".into());
     }
-    let mime_types = kompoz.get("mime_types").strings();
-    for mime in &mime_types {
-        let ok = mime.split_once('/').is_some_and(|(a, b)| !a.is_empty() && !b.is_empty())
-            && !mime.contains([';', ' ', '\n']);
-        if !ok {
-            return Err(format!("{package}: {mime:?} isn't a MIME type ([package.metadata.kompoz] mime_types)"));
-        }
-    }
-    let opens = match meta("opens").as_deref() {
-        Some("files") => Opens::Files,
-        Some("uris") => Opens::Uris,
-        Some("nothing") => Opens::Nothing,
-        Some(other) => {
-            return Err(format!("{package}: opens = {other:?}? (\"files\", \"uris\" or \"nothing\")"));
-        }
+    let mime_types = kompoz.mime_types.clone();
+    let opens = match kompoz.opens {
+        Some(opens) => opens,
         None if mime_types.iter().any(|m| m.starts_with("x-scheme-handler/")) => Opens::Uris,
         None if !mime_types.is_empty() => Opens::Files,
         None => Opens::Nothing,
     };
-    let mpv = match kompoz.get("mpv") {
-        Json::Bool(b) => Some(*b),
-        _ => None,
-    };
+    let mpv = kompoz.mpv;
     Ok(App {
         version: text("version"),
         license: text("license"),
@@ -273,35 +247,24 @@ fn from_metadata(p: &Json, target_dir: PathBuf, in_kompozr: bool, bin: Option<&s
         developer,
         icons,
         categories,
-        includes: kompoz.get("include").strings(),
-        licenses: kompoz.get("licenses").strings(),
-        authentication: meta("authentication"),
+        includes: kompoz.include.clone(),
+        licenses: kompoz.licenses.clone(),
+        authentication: kompoz.authentication.clone(),
         mime_types,
         opens,
         mpv,
-        maintainer: meta("maintainer")
+        maintainer: kompoz
+            .maintainer
+            .clone()
             .or_else(|| p.get("authors").strings().into_iter().find(|a| a.contains('<') && a.ends_with('>'))),
         package,
     })
 }
 
-/// A reverse-DNS id as AppStream and Flatpak take it: at least three parts of letters, digits and `_` (`-` only
-/// outside the last), none starting with a digit.
+/// A reverse-DNS id as AppStream and Flatpak take it (the manifest standard's: at least three parts of letters,
+/// digits and `_`, `-` only outside the last, none starting with a digit).
 pub(crate) fn validate_id(id: &str) -> Result<(), String> {
-    let parts: Vec<&str> = id.split('.').collect();
-    let part_ok = |p: &&str| {
-        !p.is_empty()
-            && !p.starts_with(|c: char| c.is_ascii_digit())
-            && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
-    };
-    if parts.len() >= 3 && parts.iter().all(part_ok) && !parts[parts.len() - 1].contains('-') && id.len() <= 255 {
-        Ok(())
-    } else {
-        Err(format!(
-            "{id}: not an app id (reverse DNS of three parts or more, letters, digits and _: dev.example.my_app); set \
-             [package.metadata.kompoz] id"
-        ))
-    }
+    manifest::app_id(id)
 }
 
 pub(crate) fn capitalized(package: &str) -> String {
@@ -381,8 +344,8 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("kompoz-app-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("icons")).unwrap();
-        let picture = crate::png::Picture { width: 32, height: 32, rgba: vec![0; 32 * 32 * 4] };
-        std::fs::write(dir.join("icons/icon-32.png"), crate::png::encode(&picture)).unwrap();
+        let picture = kompoz_api_index::png::Picture { width: 32, height: 32, rgba: vec![0; 32 * 32 * 4] };
+        std::fs::write(dir.join("icons/icon-32.png"), kompoz_api_index::png::encode(&picture)).unwrap();
         let manifest = dir.join("Cargo.toml").to_string_lossy().replace('\\', "\\\\");
         let text = format!(
             r#"{{"name": "my-app", "version": "1.2.3", "description": "Mine. Really.", "license": "MIT",

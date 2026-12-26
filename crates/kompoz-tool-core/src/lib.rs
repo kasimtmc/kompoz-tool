@@ -19,8 +19,6 @@ pub mod compat;
 pub mod dev;
 pub mod doctor;
 pub mod framework;
-pub mod jar;
-pub mod json;
 /// The umbrella crate's table of libraries (`libraries.txt` beside `kompoz`'s manifest): KompozR's own model and
 /// parser of it, which the tool reads the app's `kompoz`'s table with ([`linked::umbrella_table`]).
 pub use kompoz_api_index::libraries;
@@ -30,7 +28,6 @@ pub mod lsp;
 pub mod new;
 pub mod package;
 pub mod pe;
-pub mod png;
 pub mod prebuilt;
 pub mod preview;
 pub mod project;
@@ -39,4 +36,3 @@ pub mod repository;
 pub use kompoz_api_index::sha256;
 pub mod web;
 pub mod windows_dist;
-pub mod xml;

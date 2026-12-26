@@ -15,9 +15,9 @@ use std::process::Command;
 
 /// What kompoz-mpv loads (its `library_names()` on Linux).
 pub(crate) const LIBMPV: &str = "libmpv.so.2";
-/// The folder beside the program and the list in it (kompoz-mpv's `SHIPPED_FOLDER`, `SHIPPED_LIST`).
-pub(crate) const MPV_FOLDER: &str = "mpv";
-pub(crate) const MPV_LIST: &str = "kompoz-mpv-libraries.txt";
+/// The folder beside the program and the list in it: KompozR's names (kompoz-api-index's `shipped`, which
+/// kompoz-mpv's tests hold its own to).
+pub(crate) use kompoz_api_index::shipped::{MPV_FOLDER, MPV_LIBRARIES as MPV_LIST};
 
 /// Whether the app ships and needs libmpv: as its manifest says, else whether its program loads it (the name is in
 /// the program only where kompoz-mpv's player is: the linker drops what nothing calls).
@@ -252,10 +252,7 @@ pub(crate) fn ship_with(libmpv: &Path, into: &Path) -> Result<Vec<String>, Strin
             .map_err(|e| format!("{} → {}: {e}", found[name].0.display(), to.display()))?;
     }
     let listed: Vec<String> = order.iter().filter(|n| *n != LIBMPV).cloned().collect();
-    let text = format!(
-        "# The libraries shipped with libmpv, in the order kompoz-mpv opens them (each after those it needs).\n{}\n",
-        listed.join("\n")
-    );
+    let text = kompoz_api_index::shipped::libraries_text(&listed);
     super::write_file(&into.join(MPV_LIST), text.as_bytes(), 0o644)?;
     Ok(listed)
 }
@@ -311,7 +308,7 @@ mod tests {
             }
         }
         let text = std::fs::read_to_string(dir.join(MPV_LIST)).unwrap();
-        assert_eq!(text.lines().filter(|l| !l.starts_with('#')).collect::<Vec<_>>(), listed);
+        assert_eq!(kompoz_api_index::shipped::libraries_of(&text).collect::<Vec<_>>(), listed);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
