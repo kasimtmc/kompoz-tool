@@ -9,15 +9,16 @@
 # are carried from Debian 12 with their copyright files.
 #
 # Built in debian:bookworm (glibc 2.36) for the runner's architecture:
-#   libmpv-linux.sh <target triple> [--decoders-left-out <codec>[,<codec>]…] [--dry-run]
+#   libmpv-linux.sh <target triple> [--codecs-left-out <codec>[,<codec>]…] [--dry-run]
 #
-# --decoders-left-out: FFmpeg without the decoders of those codecs (patent licensing: an app's
-# `[package.metadata.kompoz] mpv = { decoders_left_out = ["hevc", "vvc"] }`, which the tool ships), every decoder
-# of each — the codec's own and the hardware ones (`hevc`, `hevc_v4l2m2m`, …: `--disable-decoder=hevc,hevc_*`); the
-# hardware acceleration of a decoder (`hevc_vaapi`) goes with it, configure's dependencies, and the configured
-# build is checked to have none of either. The parsers stay (the demuxers read the streams' headers and say what
+# --codecs-left-out: FFmpeg without the decoders and encoders of those codecs (patent licensing: an app's
+# `[package.metadata.kompoz] mpv = { codecs_left_out = ["hevc", "vvc"] }`, which the tool ships), every one of
+# each — the codec's own and the hardware ones (`hevc`, `hevc_v4l2m2m`, `hevc_vaapi`, `hevc_nvenc`, …:
+# `--disable-decoder=hevc,hevc_*` and `--disable-encoder=hevc,hevc_*`; the external libraries' encoders, libx265,
+# kvazaar, VVenC, aren't enabled at all); the hardware acceleration of a decoder (`hevc_vaapi`) goes with it,
+# configure's dependencies, and the configured build is checked to have none of them. The parsers stay (the demuxers read the streams' headers and say what
 # they are; nothing decodes them). The package is then `libmpv-no-<codec>-<codec>…` (the names in order), checked
-# by verify-decoders.sh on its own build and wherever it is verified. --dry-run prints the package's name and
+# by verify-codecs.sh on its own build and wherever it is verified. --dry-run prints the package's name and
 # FFmpeg's configure line, and does nothing else (the recipe's test, crates/kompoz-tool-core's prebuilt.rs).
 . "$(dirname "$0")/lib.sh"
 
@@ -27,8 +28,8 @@ LEFT_OUT=()
 DRY_RUN=
 while [ $# -gt 0 ]; do
     case "$1" in
-        --decoders-left-out)
-            [ $# -ge 2 ] || { echo "::error::--decoders-left-out takes codecs (hevc,vvc)"; exit 1; }
+        --codecs-left-out)
+            [ $# -ge 2 ] || { echo "::error::--codecs-left-out takes codecs (hevc,vvc)"; exit 1; }
             IFS=, read -r -a LEFT_OUT <<< "$2"
             shift 2
             ;;
@@ -37,7 +38,7 @@ while [ $# -gt 0 ]; do
     esac
 done
 for c in ${LEFT_OUT[@]+"${LEFT_OUT[@]}"}; do
-    [[ "$c" =~ ^[a-z0-9_]+$ ]] || { echo "::error::--decoders-left-out: $c isn't a codec's name (hevc)"; exit 1; }
+    [[ "$c" =~ ^[a-z0-9_]+$ ]] || { echo "::error::--codecs-left-out: $c isn't a codec's name (hevc)"; exit 1; }
 done
 # (the names in order, each once: the package's name is the tool's, prebuilt.rs's libmpv_package)
 if [ ${#LEFT_OUT[@]} -gt 0 ]; then
@@ -51,7 +52,7 @@ if [ ${#LEFT_OUT[@]} -gt 0 ]; then
     for c in "${LEFT_OUT[@]}"; do
         patterns+=("$c" "${c}_*")
     done
-    DISABLE=("--disable-decoder=$(IFS=,; echo "${patterns[*]}")")
+    DISABLE=("--disable-decoder=$(IFS=,; echo "${patterns[*]}")" "--disable-encoder=$(IFS=,; echo "${patterns[*]}")")
 fi
 MPV=0.42.0
 MPV_SHA=bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd
@@ -96,14 +97,15 @@ tar -C "$WORK" -xf "$WORK/ffmpeg.tar.xz"
         echo "::error::FFmpeg configured beyond LGPL-2.1"
         exit 1
     fi
-    # (each codec left out: none of its decoders, nor their hardware acceleration, configured)
+    # (each codec left out: none of its decoders and encoders, nor their hardware acceleration, configured; the
+    # external libraries' encoders under other names are caught by verify-codecs.sh, by the codec's id)
     for c in ${LEFT_OUT[@]+"${LEFT_OUT[@]}"}; do
         C=$(echo "$c" | tr 'a-z' 'A-Z')
-        if grep -E "^#define CONFIG_${C}(_[A-Z0-9_]+)?_(DECODER|HWACCEL) 1" config.h; then
-            echo "::error::FFmpeg configured with a decoder of $c (above), which --decoders-left-out leaves out"
+        if grep -E "^#define CONFIG_${C}(_[A-Z0-9_]+)?_(DECODER|ENCODER|HWACCEL) 1" config.h; then
+            echo "::error::FFmpeg configured with a decoder or encoder of $c (above), which --codecs-left-out leaves out"
             exit 1
         fi
-        grep -E "^#define CONFIG_${C}(_[A-Z0-9_]+)?_(DECODER|HWACCEL) 0" config.h | sed 's/^/left out: /'
+        grep -E "^#define CONFIG_${C}(_[A-Z0-9_]+)?_(DECODER|ENCODER|HWACCEL) 0" config.h | sed 's/^/left out: /'
     done
     make -j"$(nproc)"
     make install
@@ -152,12 +154,12 @@ python3 "$HERE/bundle.py" --store "$OUT/$TARGET" --name "$NAME" --search "$PREFI
     --from-recipe "libplacebo=libplacebo $PLACEBO, built by this recipe (LGPL-2.1-or-later)\tlibplacebo/LICENSE"
 
 # A check from the package alone: libmpv loads, reports its version and plays a generated clip through its null
-# outputs; with codecs left out, its libavcodec decodes none of them (verify-decoders.sh).
+# outputs; with codecs left out, its libavcodec neither decodes nor encodes them (verify-codecs.sh).
 mv "$PREFIX" "$PREFIX.built"
 gcc -o "$WORK/check" "$HERE/checks/mpv-check.c" -ldl
 python3 -c "import wave,sys; w=wave.open(sys.argv[1],'wb'); w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000); w.writeframes(bytes(48000*4)); w.close()" "$WORK/t.wav"
 "$WORK/check" "$pkg/lib/libmpv.so.2" "$WORK/t.wav"
 if [ ${#LEFT_OUT[@]} -gt 0 ]; then
-    bash "$HERE/verify-decoders.sh" "$pkg/lib" "${LEFT_OUT[@]}"
+    bash "$HERE/verify-codecs.sh" "$pkg/lib" "${LEFT_OUT[@]}"
 fi
 mv "$PREFIX.built" "$PREFIX"

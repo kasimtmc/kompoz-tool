@@ -176,7 +176,11 @@ pub fn collect(app: &AppCrate, target: &str) -> Result<Report, String> {
         target: target.to_string(),
         framework: framework_notices(&app.workspace, Some(&manifest))?,
         crates,
-        system: system_libraries(&linked, target),
+        system: system_libraries(
+            &linked,
+            target,
+            &crate::linked::app_table(&metadata, &app.package, Some(&manifest))?.mpv_codecs_left_out,
+        )?,
         prebuilt,
     })
 }
@@ -295,30 +299,52 @@ pub fn framework_notices(root: &Path, manifest: Option<&Path>) -> Result<Vec<(St
 
 /// The system libraries the crates `linked` load on `target` with a license their manifests name, each with where the
 /// app's packages have it: in them where the crate's prebuilt package for the platform has it (`shipped`), else the
-/// system's.
-pub fn system_libraries(linked: &crate::linked::Linked, target: &str) -> Vec<SystemLibrary> {
+/// system's. libmpv's package is the build the app's manifest chooses (`mpv_codecs_left_out`, its
+/// `mpv.codecs_left_out`: `libmpv-no-hevc-vvc`, prebuilt.rs), named as it is shipped, with the codecs it leaves
+/// out.
+pub fn system_libraries(
+    linked: &crate::linked::Linked,
+    target: &str,
+    mpv_codecs_left_out: &[String],
+) -> Result<Vec<SystemLibrary>, String> {
     let os = crate::repository::target_os(target);
-    let prebuilt = linked.prebuilt(os);
-    linked
+    let prebuilt = crate::prebuilt::needed_by_app(linked, target, mpv_codecs_left_out)?;
+    let chosen = crate::prebuilt::libmpv_package(mpv_codecs_left_out)?;
+    Ok(linked
         .system_libraries(os)
         .into_iter()
         .filter_map(|(s, library)| {
             let license = s.license.clone()?;
-            let package = s.shipped.clone().filter(|p| prebuilt.contains(p));
+            let package = s
+                .shipped
+                .clone()
+                .map(|p| if p == crate::prebuilt::LIBMPV_PACKAGE { chosen.clone() } else { p })
+                .filter(|p| prebuilt.contains(p));
             Some(SystemLibrary {
                 name: s.name.clone(),
                 license,
                 for_library: library.to_string(),
-                shipped: shipped_where(package.as_deref(), os).to_string(),
+                shipped: shipped_where(package.as_deref(), os),
                 text: package.as_deref().and_then(license_text),
                 package,
             })
         })
-        .collect()
+        .collect())
 }
 
 /// Where the app's packages on `os` have a system library its prebuilt `package` has (none: the system's).
-fn shipped_where(package: Option<&str>, os: &str) -> &'static str {
+fn shipped_where(package: Option<&str>, os: &str) -> String {
+    let left_out = package.map(crate::prebuilt::libmpv_left_out).unwrap_or_default();
+    if os == "linux"
+        && let Some(package) = package
+        && !left_out.is_empty()
+    {
+        return format!(
+            "AppImage, Flatpak, the .tar.gz: {package}, built without {} (FFmpeg's decoders and encoders of them; the \
+             .deb, .rpm and AUR package depend on the system's, whose codecs are the distribution's)",
+            left_out.join(", ")
+        );
+    }
     match (package, os) {
         (Some("libmpv"), "linux") => "AppImage, Flatpak (the .deb, .rpm and AUR package depend on the system's)",
         (Some(_), "linux") => {
@@ -331,6 +357,7 @@ fn shipped_where(package: Option<&str>, os: &str) -> &'static str {
         (Some(_), "windows") => "the folder and .zip",
         _ => "the system's",
     }
+    .to_string()
 }
 
 /// The license text of a prebuilt package the tool ships, where it carries one.
@@ -509,7 +536,8 @@ mod tests {
             target: "x86_64-pc-windows-gnu".into(),
             framework: vec![("LICENSE".into(), "Apache".into())],
             crates: crates[1..].to_vec(),
-            system: system_libraries(&kompozr_linked(&["kompoz-gpu", "kompoz-mpv"]), "x86_64-pc-windows-gnu"),
+            system: system_libraries(&kompozr_linked(&["kompoz-gpu", "kompoz-mpv"]), "x86_64-pc-windows-gnu", &[])
+                .unwrap(),
             prebuilt: vec![("lavapipe".into(), "25.1.0".into(), "MIT".into())],
         };
         let out = dir.join("out");
@@ -579,27 +607,34 @@ mod tests {
     fn system_libraries_are_the_linked_crates_own_with_a_license() {
         let linux = "x86_64-unknown-linux-gnu";
         let all = ["kompoz-gpu", "kompoz-mpv", "kompoz-media", "kompoz-webview"];
-        assert!(system_libraries(&kompozr_linked(&["kompoz-gpu"]), linux).is_empty());
-        let names = |l: &[&str], t: &str| -> Vec<String> {
-            system_libraries(&kompozr_linked(l), t).into_iter().map(|s| s.name).collect()
-        };
+        let system = |l: &[&str], t: &str| system_libraries(&kompozr_linked(l), t, &[]).unwrap();
+        assert!(system(&["kompoz-gpu"], linux).is_empty());
+        let names = |l: &[&str], t: &str| -> Vec<String> { system(l, t).into_iter().map(|s| s.name).collect() };
         // (CUDA has no license named: not listed)
         assert_eq!(names(&all, linux), ["libmpv", "GStreamer", "WPE WebKit"]);
         assert!(names(&all, "aarch64-linux-android").is_empty());
         assert!(names(&all, "wasm32-unknown-unknown").is_empty());
         assert_eq!(names(&["kompoz-gpu"], "x86_64-pc-windows-msvc"), ["Vulkan loader", "Mesa's lavapipe"]);
-        let windows = system_libraries(&kompozr_linked(&all), "x86_64-pc-windows-msvc");
+        let windows = system(&all, "x86_64-pc-windows-msvc");
         assert_eq!(windows[0].for_library, "kompoz-gpu");
         assert_eq!(windows[1].package.as_deref(), Some("lavapipe"));
         assert!(windows[1].text.is_some() && windows[1].shipped.contains("--no-software-driver"));
         // (libmpv on macOS: loaded, but no prebuilt package of it there: the system's)
-        let macos = system_libraries(&kompozr_linked(&all), "aarch64-apple-darwin");
+        let macos = system(&all, "aarch64-apple-darwin");
         assert_eq!(
             (macos[0].name.as_str(), macos[0].shipped.as_str(), macos[0].package.as_deref()),
             ("libmpv", "the system's", None)
         );
-        let gstreamer = &system_libraries(&kompozr_linked(&["kompoz-media"]), linux)[0];
+        let gstreamer = &system(&["kompoz-media"], linux)[0];
         assert_eq!(gstreamer.package.as_deref(), Some("gstreamer-core"));
         assert!(gstreamer.text.is_none());
+        // An app's libmpv without codecs: named as shipped, with what it leaves out; none of Windows' shipped.
+        let hevc_vvc = vec!["hevc".to_string(), "vvc".into()];
+        let mpv = &system_libraries(&kompozr_linked(&["kompoz-mpv"]), linux, &hevc_vvc).unwrap()[0];
+        assert_eq!((mpv.name.as_str(), mpv.package.as_deref()), ("libmpv", Some("libmpv-no-hevc-vvc")));
+        assert!(mpv.shipped.contains("libmpv-no-hevc-vvc, built without hevc, vvc (FFmpeg's decoders and encoders"));
+        let windows = &system_libraries(&kompozr_linked(&["kompoz-mpv"]), "x86_64-pc-windows-msvc", &hevc_vvc).unwrap();
+        assert_eq!((windows[0].package.as_deref(), windows[0].shipped.as_str()), (None, "the system's"));
+        assert!(system_libraries(&kompozr_linked(&["kompoz-mpv"]), linux, &["hevc".to_string()]).is_err());
     }
 }

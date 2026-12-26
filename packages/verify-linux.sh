@@ -1,8 +1,8 @@
 #!/bin/bash
 # The Linux packages checked on another system than the one they were built on: installed from the repository
 # folder with the tool (`kompoz packages install --repository`) into an empty store, then used from there —
-# GStreamer's plugins load and a pipeline plays, libmpv plays a clip (a build without codecs' decoders decodes none
-# of them: verify-decoders.sh), WPE WebKit loads a page (its helper processes found beside it).
+# GStreamer's plugins load and a pipeline plays, libmpv plays a clip (a build without codecs neither decodes nor
+# encodes them: verify-codecs.sh), WPE WebKit loads a page (its helper processes found beside it).
 #
 #   verify-linux.sh <kompoz> <repository dir> <target triple> <package>…
 #   verify-linux.sh --installed <store> <target triple> <package>…
@@ -72,10 +72,10 @@ for name in "$@"; do
             gcc -o "$WORK/mpv-check" "$HERE/checks/mpv-check.c" -ldl
             python3 -c "import wave,sys; w=wave.open(sys.argv[1],'wb'); w.setnchannels(2); w.setsampwidth(2); w.setframerate(48000); w.writeframes(bytes(48000*4)); w.close()" "$WORK/t.wav"
             "$WORK/mpv-check" "$S/$name/lib/libmpv.so.2" "$WORK/t.wav"
-            # (a build without codecs' decoders, libmpv-no-<codec>-<codec>…: none of them decoded)
+            # (a build without codecs, libmpv-no-<codec>-<codec>…: none of them decoded or encoded)
             if [ "$name" != libmpv ]; then
                 IFS=- read -r -a left_out <<< "${name#libmpv-no-}"
-                bash "$HERE/verify-decoders.sh" "$S/$name/lib" "${left_out[@]}"
+                bash "$HERE/verify-codecs.sh" "$S/$name/lib" "${left_out[@]}"
             fi
             ;;
         gstreamer-libav)

@@ -75,7 +75,7 @@ pub(crate) fn linked(root: &Path, manifest: Option<&Path>, package: &str, target
 }
 
 /// [`linked`], with the app's own `[package.metadata.kompoz]` read by the manifest standard (its package's in the
-/// same `cargo metadata`): what an app chooses of its crates' parts (`mpv.decoders_left_out`: which libmpv build).
+/// same `cargo metadata`): what an app chooses of its crates' parts (`mpv.codecs_left_out`: which libmpv build).
 pub(crate) fn linked_app(
     root: &Path,
     manifest: Option<&Path>,
@@ -258,12 +258,12 @@ mod tests {
         let metadata = json::parse(
             r#"{"packages":[{"name":"kompoz-mpv","manifest_path":"/m/Cargo.toml","metadata":{"kompoz":{"part":"library"}}},
                 {"name":"gallery","manifest_path":"/g/Cargo.toml",
-                 "metadata":{"kompoz":{"id":"org.example.gallery","mpv":{"decoders_left_out":["hevc","vvc"]}}}},
+                 "metadata":{"kompoz":{"id":"org.example.gallery","mpv":{"codecs_left_out":["hevc","vvc"]}}}},
                 {"name":"plain","manifest_path":"/p/Cargo.toml","metadata":null}]}"#,
         )
         .unwrap();
         let app = app_table(&metadata, "gallery", None).unwrap();
-        assert_eq!((app.mpv, app.mpv_decoders_left_out), (Some(true), vec!["hevc".to_string(), "vvc".into()]));
+        assert_eq!((app.mpv, app.mpv_codecs_left_out), (Some(true), vec!["hevc".to_string(), "vvc".into()]));
         assert_eq!(app_table(&metadata, "plain", None).unwrap(), Default::default());
         assert!(app_table(&metadata, "nothing", None).is_err());
     }

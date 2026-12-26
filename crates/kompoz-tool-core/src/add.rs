@@ -483,13 +483,13 @@ fn platform_parts(
 }
 
 /// The prebuilt packages the app's crates need on each of `targets` (their manifests' own, prebuilt.rs; libmpv the
-/// build the app's manifest chooses: `mpv.decoders_left_out`).
+/// build the app's manifest chooses: `mpv.codecs_left_out`).
 fn prebuilt_of(app: &AppCrate, manifest: &Path, targets: &[String]) -> Result<Vec<BTreeSet<String>>, String> {
     targets
         .iter()
         .map(|target| {
             let (linked, own) = crate::linked::linked_app(&app.workspace, Some(manifest), &app.package, target)?;
-            Ok(crate::prebuilt::needed_by_app(&linked, target, &own.mpv_decoders_left_out)?.into_iter().collect())
+            Ok(crate::prebuilt::needed_by_app(&linked, target, &own.mpv_codecs_left_out)?.into_iter().collect())
         })
         .collect()
 }

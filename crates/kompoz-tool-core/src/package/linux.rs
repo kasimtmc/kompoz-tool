@@ -40,10 +40,10 @@
 //! An app that plays with libmpv (kompoz-mpv) ships it in the AppImage and the Flatpak, with the libraries it needs
 //! that a desktop doesn't have (`lib/<package>/mpv/`, libraries.rs: kompoz-mpv loads it from beside the program);
 //! the other packages ask the system for it (the .tar.gz's README says to install it). An app whose manifest says
-//! `mpv = { decoders_left_out = ["hevc", "vvc"] }` ships the store's libmpv built without those codecs' decoders
+//! `mpv = { codecs_left_out = ["hevc", "vvc"] }` ships the store's libmpv built without those codecs (their decoders and encoders)
 //! (`libmpv-no-hevc-vvc`, prebuilt.rs), never the system's in its place (it may have them: packaging stops, saying
-//! to install the package), its libavcodec checked to decode none of them first (libraries.rs'
-//! `decoders_left_out`); the .deb, .rpm and AUR package still depend on the system's libmpv, whose decoders are the
+//! to install the package), its libavcodec checked to neither decode nor encode them first (libraries.rs'
+//! `codecs_left_out`); the .deb, .rpm and AUR package still depend on the system's libmpv, whose codecs are the
 //! distribution's.
 //!
 //! The prebuilt packages its KompozR crates need (GStreamer's for `media`, WPE WebKit for `webview`, libmpv for
@@ -205,7 +205,7 @@ fn readme(app: &App, top: &str, mpv: bool, shipped: &[Layout]) -> String {
         ),
         None => String::new(),
     };
-    // (libmpv's package, or a build of it without codecs' decoders)
+    // (libmpv's package, or a build of it without codecs)
     let is_libmpv = |name: &str| name == prebuilt::LIBMPV_PACKAGE || !prebuilt::libmpv_left_out(name).is_empty();
     let mpv = if mpv && !shipped.iter().any(|l| is_libmpv(&l.name)) {
         "It plays media with mpv: it needs libmpv (libmpv.so.2: Debian's and Ubuntu's libmpv2, Fedora's mpv-libs,\n\
@@ -273,7 +273,7 @@ pub(crate) fn run(root: &Path, app: &App, o: &Options, out: &Path) -> Result<Vec
     println!("package: the app's KompozR libraries: {}", linked.libraries().into_iter().collect::<Vec<_>>().join(", "));
     // (libmpv shipped in the AppImage and the Flatpak: found here first, so a package isn't made without it; the
     // store's, where it has it — the build the manifest chooses, where it chooses one)
-    let left_out = &app.mpv_decoders_left_out;
+    let left_out = &app.mpv_codecs_left_out;
     let mpv_package = chosen_mpv_package(mpv_package(&linked), left_out)?;
     let store_mpv = match &mpv_package {
         Some(name) => prebuilt::linux_packages(std::slice::from_ref(name), &target).0,
@@ -294,7 +294,7 @@ pub(crate) fn run(root: &Path, app: &App, o: &Options, out: &Path) -> Result<Vec
     };
     if needs.mpv {
         let which = match &mpv_package {
-            Some(name) if !left_out.is_empty() => format!(" ({name}: without the decoders of {})", left_out.join(", ")),
+            Some(name) if !left_out.is_empty() => format!(" ({name}: without {})", left_out.join(", ")),
             _ => String::new(),
         };
         println!(
@@ -302,19 +302,19 @@ pub(crate) fn run(root: &Path, app: &App, o: &Options, out: &Path) -> Result<Vec
         );
         if !left_out.is_empty() {
             println!(
-                "package: the .deb, .rpm and AUR package depend on the system's libmpv, whose decoders are the \
-                 distribution's (it may decode {})",
+                "package: the .deb, .rpm and AUR package depend on the system's libmpv, whose codecs are the \
+                 distribution's (it may have {})",
                 left_out.join(", ")
             );
         }
     }
     let (shipped, libmpv) = prebuilt_packages(&linked, &needs, &target, libmpv, mpv_package.as_deref(), left_out)?;
-    // (the build without the codecs' decoders checked to have none of them before it is shipped)
+    // (the build without the codecs checked to have none of them before it is shipped)
     if needs.mpv
         && !left_out.is_empty()
         && let Some((name, dir)) = shipped.iter().find(|(n, _)| Some(n.as_str()) == mpv_package.as_deref())
     {
-        let said = libraries::decoders_left_out(&dir.join("lib"), &prebuilt::libmpv_left_out(name), &target)?;
+        let said = libraries::codecs_left_out(&dir.join("lib"), &prebuilt::libmpv_left_out(name), &target)?;
         println!("package: {name}: {said}");
     }
     let packager = system::maintainer(app);
@@ -725,7 +725,7 @@ fn mpv_package(linked: &crate::linked::Linked) -> Option<String> {
 }
 
 /// The libmpv package an app ships: kompoz-mpv's (`kompoz_mpv`), else none; where its manifest's
-/// `mpv.decoders_left_out` names codecs, the build without their decoders in its place (prebuilt.rs: refused where
+/// `mpv.codecs_left_out` names codecs, the build without them in its place (prebuilt.rs: refused where
 /// that set isn't offered).
 fn chosen_mpv_package(kompoz_mpv: Option<String>, left_out: &[String]) -> Result<Option<String>, String> {
     if left_out.is_empty() {
@@ -750,8 +750,8 @@ enum MpvSource {
 }
 
 /// The AppImage's and Flatpak's libmpv (`needs_mpv`: the app plays with it; `bundles`: either is made): the store's
-/// package where installed, else the system's — but for a build without codecs' decoders (`left_out`), whose
-/// package must be installed: the system's libmpv may decode them.
+/// package where installed, else the system's — but for a build without codecs (`left_out`), whose package must
+/// be installed: the system's libmpv may have them.
 fn mpv_source(
     needs_mpv: bool,
     bundles: bool,
@@ -768,9 +768,9 @@ fn mpv_source(
         (true, false, true) => {
             let name = package.unwrap_or(prebuilt::LIBMPV_PACKAGE);
             return Err(format!(
-                "[package.metadata.kompoz] mpv.decoders_left_out = [{codecs}]: the AppImage and the Flatpak ship \
-                 {name}, libmpv built without those decoders, which isn't installed for {target}: `kompoz packages \
-                 install {name} --target {target}` (the system's libmpv, which may decode {codecs}, isn't shipped \
+                "[package.metadata.kompoz] mpv.codecs_left_out = [{codecs}]: the AppImage and the Flatpak ship \
+                 {name}, libmpv built without those codecs, which isn't installed for {target}: `kompoz packages \
+                 install {name} --target {target}` (the system's libmpv, which may have {codecs}, isn't shipped \
                  in its place); or --no-appimage --no-flatpak",
                 codecs = left_out.join(", ")
             ));
@@ -1032,14 +1032,14 @@ mod tests {
     fn the_libmpv_shipped_is_the_build_the_manifest_chooses() {
         let hevc_vvc = vec!["hevc".to_string(), "vvc".into()];
         let kompoz_mpv = || Some("libmpv".to_string());
-        // The package: kompoz-mpv's, else the build without the codecs' decoders (an offered set only).
+        // The package: kompoz-mpv's, else the build without the codecs (an offered set only).
         assert_eq!(chosen_mpv_package(kompoz_mpv(), &[]).unwrap().as_deref(), Some("libmpv"));
         assert_eq!(chosen_mpv_package(None, &[]).unwrap(), None);
         assert_eq!(chosen_mpv_package(kompoz_mpv(), &hevc_vvc).unwrap().as_deref(), Some("libmpv-no-hevc-vvc"));
         assert_eq!(chosen_mpv_package(None, &hevc_vvc).unwrap().as_deref(), Some("libmpv-no-hevc-vvc"));
         assert!(chosen_mpv_package(kompoz_mpv(), &["av1".to_string()]).is_err());
         // Where it comes from: the store's package where installed, else the system's — but never the system's in
-        // place of a build without decoders.
+        // place of a build without codecs.
         let t = "x86_64-unknown-linux-gnu";
         let source = |needs, bundles, in_store, left_out: &[String]| {
             mpv_source(needs, bundles, in_store, Some("libmpv-no-hevc-vvc"), left_out, t)
@@ -1051,7 +1051,7 @@ mod tests {
         assert_eq!(source(true, false, false, &hevc_vvc), Ok(MpvSource::Nothing));
         let e = source(true, true, false, &hevc_vvc).unwrap_err();
         assert!(e.contains("`kompoz packages install libmpv-no-hevc-vvc --target x86_64-unknown-linux-gnu`"), "{e}");
-        assert!(e.contains("the system's libmpv, which may decode hevc, vvc, isn't shipped"), "{e}");
+        assert!(e.contains("the system's libmpv, which may have hevc, vvc, isn't shipped"), "{e}");
     }
 
     #[test]
@@ -1064,7 +1064,7 @@ mod tests {
         let shipped = [Layout { name: "libmpv".into(), lib: true, plugins: false, scanner: false }];
         let text = readme(&sample_app(), "top", true, &shipped);
         assert!(!text.contains("libmpv2") && text.contains("ships prebuilt libraries"), "{text}");
-        // (a build without codecs' decoders is libmpv shipped too)
+        // (a build without codecs is libmpv shipped too)
         let shipped = [Layout { name: "libmpv-no-hevc-vvc".into(), lib: true, plugins: false, scanner: false }];
         let text = readme(&sample_app(), "top", true, &shipped);
         assert!(!text.contains("libmpv2") && text.contains("(libmpv-no-hevc-vvc)"), "{text}");

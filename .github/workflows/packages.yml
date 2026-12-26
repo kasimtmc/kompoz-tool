@@ -6,7 +6,7 @@
 # assets is done by hand. A push whose message says `[only <recipe>[:<target>]…]` (gstreamer, libmpv-linux,
 # libmpv-no-hevc-vvc, windows-prebuilt, vulkan-loader, wpewebkit:all or wpewebkit:<target>) builds only those; the
 # repository it assembles is then partial. A recipe's build of another package of it (a matrix entry's `name` and
-# `args`: libmpv-linux.sh --decoders-left-out hevc,vvc, the package libmpv-no-hevc-vvc) is named by that name.
+# `args`: libmpv-linux.sh --codecs-left-out hevc,vvc, the package libmpv-no-hevc-vvc) is named by that name.
 name: packages
 
 on:
@@ -43,9 +43,9 @@ jobs:
           - { recipe: gstreamer, target: armv7-unknown-linux-gnueabihf, runner: ubuntu-24.04, platform: linux/arm/v7 }
           - { recipe: libmpv-linux, target: x86_64-unknown-linux-gnu, runner: ubuntu-24.04 }
           - { recipe: libmpv-linux, target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm }
-          # (libmpv without HEVC's and VVC's decoders: an app's `mpv = { decoders_left_out = ["hevc", "vvc"] }`)
-          - { recipe: libmpv-linux, name: libmpv-no-hevc-vvc, args: '--decoders-left-out hevc,vvc', target: x86_64-unknown-linux-gnu, runner: ubuntu-24.04 }
-          - { recipe: libmpv-linux, name: libmpv-no-hevc-vvc, args: '--decoders-left-out hevc,vvc', target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm }
+          # (libmpv without HEVC's and VVC's decoders and encoders: an app's `mpv = { codecs_left_out = ["hevc", "vvc"] }`)
+          - { recipe: libmpv-linux, name: libmpv-no-hevc-vvc, args: '--codecs-left-out hevc,vvc', target: x86_64-unknown-linux-gnu, runner: ubuntu-24.04 }
+          - { recipe: libmpv-linux, name: libmpv-no-hevc-vvc, args: '--codecs-left-out hevc,vvc', target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm }
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 355
     env:

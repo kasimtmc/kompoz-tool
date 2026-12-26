@@ -20,8 +20,8 @@
 //! mpv = true                         # libmpv shipped with it (AppImage, Flatpak, Windows' zip: --mpv) and needed
 //!                                    # by its packages (deb, rpm, AUR); default: whether its program loads libmpv
 //!                                    # (kompoz-mpv's player)
-//! # mpv = { decoders_left_out = ["hevc", "vvc"] }  # or: shipped, FFmpeg in it without those codecs' decoders
-//!                                    # (patent licensing): the prebuilt libmpv-no-hevc-vvc in the AppImage and the
+//! # mpv = { codecs_left_out = ["hevc", "vvc"] }  # or: shipped, FFmpeg in it without those codecs (their
+//!                                    # decoders and encoders, patent licensing): the prebuilt libmpv-no-hevc-vvc in the AppImage and the
 //!                                    # Flatpak (Linux only; prebuilt.rs: the sets offered); the deb, rpm and AUR
 //!                                    # package still depend on the system's libmpv
 //! maintainer = "Name <mail@example.com>"  # the deb's and rpm's packager (default: the crate's first author with
@@ -86,8 +86,8 @@ pub(crate) struct App {
     pub opens: Opens,
     /// Whether it ships and needs libmpv (none: as its program says).
     pub mpv: Option<bool>,
-    /// The codecs whose FFmpeg decoders the libmpv it ships hasn't (`mpv.decoders_left_out`; none: every decoder).
-    pub mpv_decoders_left_out: Vec<String>,
+    /// The codecs the libmpv it ships has no FFmpeg decoder or encoder of (`mpv.codecs_left_out`; none: every codec).
+    pub mpv_codecs_left_out: Vec<String>,
     /// The packager of its deb and rpm (none: the developer).
     pub maintainer: Option<String>,
 }
@@ -237,7 +237,7 @@ fn from_metadata(p: &Json, target_dir: PathBuf, in_kompozr: bool, bin: Option<&s
     };
     let mpv = kompoz.mpv;
     // (only a build the repository offers: refused here, before anything is built)
-    crate::prebuilt::libmpv_package(&kompoz.mpv_decoders_left_out).map_err(|e| format!("{package}: {e}"))?;
+    crate::prebuilt::libmpv_package(&kompoz.mpv_codecs_left_out).map_err(|e| format!("{package}: {e}"))?;
     Ok(App {
         version: text("version"),
         license: text("license"),
@@ -261,7 +261,7 @@ fn from_metadata(p: &Json, target_dir: PathBuf, in_kompozr: bool, bin: Option<&s
         mime_types,
         opens,
         mpv,
-        mpv_decoders_left_out: kompoz.mpv_decoders_left_out.clone(),
+        mpv_codecs_left_out: kompoz.mpv_codecs_left_out.clone(),
         maintainer: kompoz
             .maintainer
             .clone()
@@ -376,10 +376,10 @@ mod tests {
         let wrong = text.replace("\"text/plain\"", "\"plain\"");
         assert!(from_metadata(&json::parse(&wrong).unwrap(), dir.join("target"), false, None).is_err());
         assert!(from_metadata(&json::parse(&text).unwrap(), dir.join("target"), false, Some("other")).is_err());
-        // libmpv without codecs' decoders: shipped, an offered set only, FFmpeg's codec names only.
-        let without = text.replace("\"mpv\": false", "\"mpv\": {\"decoders_left_out\": [\"vvc\", \"hevc\"]}");
+        // libmpv without codecs: shipped, an offered set only, FFmpeg's codec names only.
+        let without = text.replace("\"mpv\": false", "\"mpv\": {\"codecs_left_out\": [\"vvc\", \"hevc\"]}");
         let app = from_metadata(&json::parse(&without).unwrap(), dir.join("target"), false, None).unwrap();
-        assert_eq!((app.mpv, app.mpv_decoders_left_out), (Some(true), vec!["vvc".to_string(), "hevc".into()]));
+        assert_eq!((app.mpv, app.mpv_codecs_left_out), (Some(true), vec!["vvc".to_string(), "hevc".into()]));
         let not_offered = without.replace("[\"vvc\", \"hevc\"]", "[\"hevc\"]");
         let e = from_metadata(&json::parse(&not_offered).unwrap(), dir.join("target"), false, None).unwrap_err();
         assert!(e.starts_with("my-app: ") && e.contains("no libmpv package is built without exactly"), "{e}");

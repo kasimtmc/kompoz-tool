@@ -338,10 +338,10 @@ fn prebuilt_env(app: &AppCrate, dir: &Path) -> Vec<(&'static str, String)> {
     if !cfg!(target_os = "linux") {
         return Vec::new();
     }
-    // (libmpv the build the app's manifest chooses: `mpv.decoders_left_out`)
+    // (libmpv the build the app's manifest chooses: `mpv.codecs_left_out`)
     let needed = crate::package::host_target().and_then(|target| {
         let (linked, own) = crate::linked::linked_app(&app.workspace, app.manifest.as_deref(), &app.package, &target)?;
-        Ok((crate::prebuilt::needed_by_app(&linked, &target, &own.mpv_decoders_left_out)?, target))
+        Ok((crate::prebuilt::needed_by_app(&linked, &target, &own.mpv_codecs_left_out)?, target))
     });
     let (needed, target) = match needed {
         Ok(found) => found,

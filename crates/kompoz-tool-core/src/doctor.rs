@@ -483,9 +483,9 @@ fn app_checks(app: &AppCrate, host: &str) -> Result<(Vec<Check>, kompoz_api_inde
     }
     let linked = crate::linked::linked(&app.workspace, Some(&manifest), &app.package, host)?;
     let os = crate::repository::target_os(host);
-    // (libmpv the build the app's manifest chooses, `mpv.decoders_left_out`: the system's libmpv, which may have
-    // those decoders, doesn't stand in for it; on a system with no such build, none)
-    let left_out = crate::linked::app_table(&metadata, &app.package, Some(&manifest))?.mpv_decoders_left_out;
+    // (libmpv the build the app's manifest chooses, `mpv.codecs_left_out`: the system's libmpv, which may have
+    // those codecs, doesn't stand in for it; on a system with no such build, none)
+    let left_out = crate::linked::app_table(&metadata, &app.package, Some(&manifest))?.mpv_codecs_left_out;
     let chosen = crate::prebuilt::libmpv_package(&left_out)?;
     for c in &linked.crates {
         let library = c.library.as_deref().unwrap_or(&c.name);
