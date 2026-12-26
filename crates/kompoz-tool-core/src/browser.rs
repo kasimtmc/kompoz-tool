@@ -30,6 +30,56 @@ pub fn web_toolchain() -> String {
     })
 }
 
+/// Whether `toolchain` can build for the web: installed, with rust-src (the web's std is rebuilt from it,
+/// `-Zbuild-std`). Else what to run, exactly: nothing is installed by the tool. Read from the toolchain's sysroot
+/// (`rustc +<toolchain> --print sysroot`), so a toolchain rustup didn't install is checked alike.
+pub fn web_toolchain_ready(toolchain: &str) -> Result<(), String> {
+    let sysroot = |chain: &str| {
+        Command::new("rustc")
+            .env_remove("RUSTUP_TOOLCHAIN")
+            .args([&format!("+{chain}"), "--print", "sysroot"])
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()))
+    };
+    let own = sysroot(toolchain);
+    // (another nightly the build could use instead: named only where it has rust-src and isn't the one chosen)
+    let alternative = (std::env::var_os("KOMPOZ_WEB_TOOLCHAIN").is_none() && toolchain != "nightly")
+        .then(|| sysroot("nightly"))
+        .flatten()
+        .filter(|s| has_rust_src(s))
+        .map(|_| "nightly");
+    web_toolchain_problem(toolchain, own.as_deref(), alternative).map_or(Ok(()), Err)
+}
+
+/// Whether a sysroot has rust-src (std's sources, `lib/rustlib/src/rust/library`).
+fn has_rust_src(sysroot: &Path) -> bool {
+    sysroot.join("lib/rustlib/src/rust/library/std/Cargo.toml").is_file()
+}
+
+/// What keeps `toolchain` (its sysroot; `None`: not installed) from building for the web, and what to run;
+/// `alternative`: another toolchain with rust-src, named as the other way.
+fn web_toolchain_problem(toolchain: &str, sysroot: Option<&Path>, alternative: Option<&str>) -> Option<String> {
+    let or = alternative
+        .map(|a| {
+            format!("\n  or build with {a}, which has it: KOMPOZ_WEB_TOOLCHAIN={a} (KompozR's web is tested on {WEB_NIGHTLY})")
+        })
+        .unwrap_or_default();
+    match sysroot {
+        None => Some(format!(
+            "web: the toolchain {toolchain} isn't installed; install it with rust-src (the web build rebuilds std from \
+             it):\n  rustup toolchain install {toolchain} --component rust-src{or}"
+        )),
+        Some(s) if !has_rust_src(s) => Some(format!(
+            "web: the toolchain {toolchain} has no rust-src (the web build rebuilds std from it: -Zbuild-std); add it \
+             with:\n  rustup component add rust-src --toolchain {toolchain}{or}"
+        )),
+        Some(_) => None,
+    }
+}
+
 /// A string field of a line of cargo's JSON (paths have no escapes but backslashes, Windows' only).
 pub fn json_string(line: &str, field: &str) -> Option<String> {
     let key = format!("\"{field}\":\"");
@@ -221,5 +271,40 @@ impl Browser {
             Browser::Firefox => open_firefox(out, url),
             Browser::WebKit => open_webkit(out, url),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A sysroot with or without std's sources.
+    fn sysroot(name: &str, rust_src: bool) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("kompoz-web-sysroot-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let std = dir.join("lib/rustlib/src/rust/library/std");
+        std::fs::create_dir_all(if rust_src { &std } else { &dir }).unwrap();
+        if rust_src {
+            std::fs::write(std.join("Cargo.toml"), "[package]\nname = \"std\"\n").unwrap();
+        }
+        dir
+    }
+
+    #[test]
+    fn a_toolchain_without_rust_src_says_what_to_run() {
+        let without = sysroot("without", false);
+        let said = web_toolchain_problem(WEB_NIGHTLY, Some(&without), None).unwrap();
+        assert!(said.contains(&format!("rustup component add rust-src --toolchain {WEB_NIGHTLY}")), "{said}");
+        assert!(!said.contains("KOMPOZ_WEB_TOOLCHAIN"), "{said}");
+        // (another nightly that has it: the other way named)
+        let said = web_toolchain_problem(WEB_NIGHTLY, Some(&without), Some("nightly")).unwrap();
+        assert!(said.contains("KOMPOZ_WEB_TOOLCHAIN=nightly"), "{said}");
+        let with = sysroot("with", true);
+        assert_eq!(web_toolchain_problem(WEB_NIGHTLY, Some(&with), None), None);
+        // (not installed at all)
+        let said = web_toolchain_problem(WEB_NIGHTLY, None, None).unwrap();
+        assert!(said.contains(&format!("rustup toolchain install {WEB_NIGHTLY} --component rust-src")), "{said}");
+        let _ = std::fs::remove_dir_all(without);
+        let _ = std::fs::remove_dir_all(with);
     }
 }

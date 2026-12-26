@@ -20,7 +20,7 @@
 //! The app: `-p <package>[:<binary>]` of the workspace here, or `--manifest-path <Cargo.toml>`, else the current
 //! folder's. The environment: browser.rs's.
 
-use crate::browser::{Browser, json_string, percent_decoded, percent_encoded, web_toolchain};
+use crate::browser::{Browser, json_string, percent_decoded, percent_encoded, web_toolchain, web_toolchain_ready};
 use crate::project::AppCrate;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -112,6 +112,7 @@ pub fn run(cwd: &Path, args: &[&str]) -> Result<(), String> {
 /// The app built for the web; its module's path.
 pub(crate) fn build_wasm(workspace: &Path, app: &WebApp, release: bool) -> Result<PathBuf, String> {
     let toolchain = web_toolchain();
+    web_toolchain_ready(&toolchain)?;
     let mut cargo = Command::new("cargo");
     cargo
         .current_dir(app.manifest.as_deref().and_then(Path::parent).unwrap_or(workspace))
@@ -213,6 +214,7 @@ pub(crate) fn put_threads(
         return Ok(());
     }
     let toolchain = web_toolchain();
+    web_toolchain_ready(&toolchain)?;
     let target_dir = target_dir.join("wasm-threads");
     let mut cargo = Command::new("cargo");
     cargo
