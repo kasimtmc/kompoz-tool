@@ -199,7 +199,9 @@ fn threads_rustflags(rustflags: Option<&str>) -> String {
 
 /// (stage 18) With `threads`, the threaded decoding module (kompoz-web-decoder, built with shared memory in
 /// target/wasm-threads: its own std) put into `dist` as decoder-threads.wasm, which a cross-origin isolated page's
-/// decoding worker loads; without, one an earlier build put there taken away.
+/// decoding worker loads; without, one an earlier build put there taken away. The module has the codec libraries
+/// `app` links (kompoz-web-decoder's features of their names: [`codec_libraries`]): the codecs the app's own module
+/// has.
 pub(crate) fn put_threads(
     workspace: &Path,
     target_dir: &Path,
@@ -213,6 +215,8 @@ pub(crate) fn put_threads(
         let _ = std::fs::remove_file(&to);
         return Ok(());
     }
+    let linked = crate::linked::linked(workspace, app.manifest.as_deref(), &app.package, crate::linked::WEB_TARGET)?;
+    let codecs = codec_libraries(&linked);
     let toolchain = web_toolchain();
     web_toolchain_ready(&toolchain)?;
     let target_dir = target_dir.join("wasm-threads");
@@ -229,6 +233,9 @@ pub(crate) fn put_threads(
         .args(["build", "-p", "kompoz-web-decoder", "--lib", "--target", "wasm32-unknown-unknown"])
         .args(["-Zbuild-std=std,panic_unwind", "--target-dir"])
         .arg(&target_dir);
+    if !codecs.is_empty() {
+        cargo.args(["--features", &codecs.join(",")]);
+    }
     if release {
         cargo.arg("--release");
     }
@@ -236,7 +243,7 @@ pub(crate) fn put_threads(
     if let Some(manifest) = &app.manifest {
         cargo.arg("--manifest-path").arg(manifest);
     }
-    println!("web: building the threaded decoding module ({toolchain})");
+    println!("web: building the threaded decoding module ({toolchain}; codecs: {})", codecs.join(", "));
     let status = cargo.status().map_err(|e| format!("cargo: {e}"))?;
     if !status.success() {
         return Err("web: the threaded decoding module's build failed".into());
@@ -247,6 +254,20 @@ pub(crate) fn put_threads(
         .join("kompoz_web_decoder.wasm");
     std::fs::copy(&built, &to).map_err(|e| format!("{}: {e}", built.display()))?;
     Ok(())
+}
+
+/// The codec libraries among an app's crates (`kompoz-media-codec-<family>`, not the codecs' contract): the features
+/// of kompoz-web-decoder of their names.
+fn codec_libraries(linked: &crate::linked::Linked) -> Vec<String> {
+    let mut out: Vec<String> = linked
+        .crates
+        .iter()
+        .map(|c| c.name.replace('_', "-"))
+        .filter(|n| n.starts_with("kompoz-media-codec-"))
+        .collect();
+    out.sort();
+    out.dedup();
+    out
 }
 
 /// The page's files and the module `wasm` of `app` put into `dist`: everything the page is, served from one folder —
@@ -761,6 +782,23 @@ mod tests {
             ]
         );
         assert!(super::web_libraries_of(&crate::linked::Linked::default()).is_empty());
+    }
+
+    #[test]
+    fn the_threaded_module_has_the_codecs_the_app_links() {
+        let metadata = r#"{"packages":[
+                {"id":"app 0.1","name":"app","version":"0.1.0","manifest_path":"/w/app/Cargo.toml","metadata":null},
+                {"id":"av1 0.1","name":"kompoz-media-codec-av1","version":"0.1.0",
+                 "manifest_path":"/w/av1/Cargo.toml","metadata":null},
+                {"id":"vp9 0.1","name":"kompoz-media-codec-vp9","version":"0.1.0",
+                 "manifest_path":"/w/vp9/Cargo.toml","metadata":null},
+                {"id":"codecs 0.1","name":"kompoz-media-codecs","version":"0.1.0",
+                 "manifest_path":"/w/codecs/Cargo.toml","metadata":null}]}"#;
+        let tree = "app v0.1.0 (/w/app)\nkompoz-media-codec-vp9 v0.1.0 (/w/vp9)\nkompoz-media-codecs v0.1.0 (/w/codecs)\n\
+                    kompoz-media-codec-av1 v0.1.0 (/w/av1)\nkompoz-media-codec-vp9 v0.1.0 (/w/vp9) (*)\n";
+        let linked = crate::linked::linked_of(metadata, tree, &crate::libraries::Table::default()).unwrap();
+        assert_eq!(super::codec_libraries(&linked), ["kompoz-media-codec-av1", "kompoz-media-codec-vp9"]);
+        assert!(super::codec_libraries(&crate::linked::Linked::default()).is_empty());
     }
     use super::*;
 
