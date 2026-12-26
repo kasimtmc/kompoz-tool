@@ -122,6 +122,18 @@ impl Options {
     }
 }
 
+/// What to do about MinGW's C++ runtime among the missing DLLs: KompozR's build helper links it in (`libstdc++.a`,
+/// stage 20) where it finds MinGW-w64's `g++` for the target; a program importing it still was built without it.
+fn mingw_cxx_hint(missing: &[&String]) -> &'static str {
+    if missing.iter().any(|dll| dll.to_ascii_lowercase().starts_with("libstdc++")) {
+        "; MinGW's C++ runtime (a dependency built with C++): the package's build script calling \
+         kompoz_platform::build::windows_resources links it in, with MinGW-w64's g++ for the target installed \
+         (x86_64-w64-mingw32-g++, or CXX naming it)"
+    } else {
+        ""
+    }
+}
+
 /// Whether a program names libmpv (as kompoz-mpv's player does: the linker drops it where nothing calls it).
 fn names_libmpv(program: &[u8]) -> bool {
     let name = MPV_DLLS[1].as_bytes();
@@ -349,8 +361,9 @@ pub fn run(cwd: &Path, args: &[&str]) -> Result<(), String> {
         if !missing.is_empty() {
             return Err(format!(
                 "{} imports {missing:?}, a compiler's runtime Windows doesn't have: build with the C runtime linked \
-                 in (MSVC: -Ctarget-feature=+crt-static, which this task sets) or ship it",
-                binary.display()
+                 in (MSVC: -Ctarget-feature=+crt-static, which this task sets) or ship it{}",
+                binary.display(),
+                mingw_cxx_hint(&missing)
             ));
         }
     }
@@ -838,6 +851,13 @@ mod tests {
         assert!(names_libmpv(b"\0libmpv-2.dll\0mpv-2.dll\0"));
         assert!(names_libmpv(b"..MPV-2.DLL.."));
         assert!(!names_libmpv(b"libmpv.so.2 vulkan-1.dll"));
+    }
+
+    #[test]
+    fn a_missing_mingw_cxx_runtime_says_how_to_link_it_in() {
+        let (cxx, gcc) = ("libstdc++-6.dll".to_string(), "libgcc_s_seh-1.dll".to_string());
+        assert!(mingw_cxx_hint(&[&gcc, &cxx]).contains("windows_resources"));
+        assert_eq!(mingw_cxx_hint(&[&gcc]), "");
     }
 
     #[test]
