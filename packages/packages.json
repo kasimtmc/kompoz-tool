@@ -64,7 +64,7 @@
    "version": "1.28.10",
    "revision": 1,
    "recipe": "gstreamer.sh",
-   "summary": "gst-plugins-bad: its libraries (mpegts, codecparsers, play, …), the video parsers, the MPEG-TS demuxer, AV1 (libaom), opusparse and VA-API's decoders",
+   "summary": "gst-plugins-bad: its libraries (mpegts, codecparsers, play, …), the video parsers, the MPEG-TS demuxer, AV1 (libaom), opusparse and the hardware decoders: VA-API's, NVDEC's (nvcodec: x86_64, aarch64) and the V4L2 stateless ones (v4l2codecs: aarch64, ARMv7)",
    "license": "LGPL-2.1-or-later AND BSD-2-Clause",
    "libraries": [
     "webview"
@@ -84,7 +84,7 @@
    "version": "1.28.10",
    "revision": 1,
    "recipe": "gstreamer.sh",
-   "summary": "gst-libav over FFmpeg's decoders of H.264, H.265, AAC, MP3 and AC-3 (FFmpeg 8.1.4 built LGPL, shared)",
+   "summary": "gst-libav over FFmpeg's decoders of H.264, H.265, AAC, MP3 and AC-3 (FFmpeg 8.1.4 built LGPL, linked statically into the plugin)",
    "license": "LGPL-2.1-or-later",
    "libraries": [
     "webview"

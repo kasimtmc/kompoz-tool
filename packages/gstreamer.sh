@@ -9,9 +9,12 @@
 #   gstreamer-good   gst-plugins-good: the demuxers (isomp4, matroska, avi, flv, adaptivedemux2 for HLS/DASH/MSS),
 #                    parsers, audiofx (scaletempo), videofilter (videoflip), autodetect, pulse, soup (with libsoup 3),
 #                    rtp/rtsp, vpx (VP8/VP9)
-#   gstreamer-bad    gst-plugins-bad: its libraries (mpegts, codecparsers, play, …) and the video parsers, the MPEG-TS
-#                    demuxer, opusparse, AV1 (libaom's decoder) and VA-API's decoders
-#   gstreamer-libav  gst-libav over FFmpeg's decoders of H.264, H.265, AAC, MP3, AC-3 (FFmpeg built LGPL, shared)
+#   gstreamer-bad    gst-plugins-bad: its libraries (mpegts, codecparsers, play, cuda, …) and the video parsers, the
+#                    MPEG-TS demuxer, opusparse, AV1 (libaom's decoder) and the hardware decoders: VA-API's (every
+#                    architecture), NVIDIA's NVDEC (nvcodec: x86_64, aarch64; it loads the driver's libcuda and
+#                    libnvcuvid at run time) and the V4L2 stateless decoders (v4l2codecs: aarch64, ARMv7)
+#   gstreamer-libav  gst-libav over FFmpeg's decoders of H.264, H.265, AAC, MP3, AC-3 (FFmpeg built LGPL, linked
+#                    statically into gst-libav's plugin: no FFmpeg shared libraries)
 # The media library needs core, base and good (KompozR decodes AV1, VP9, VP8, Theora, Opus, Vorbis, FLAC and MP3
 # itself); WPE WebKit's media (<video>, <audio>, Web Audio, MSE) all five. All LGPL-2.1-or-later, shared libraries;
 # nothing GPL (no -ugly, no x264).
@@ -49,6 +52,10 @@ apt-get install -y --no-install-recommends build-essential ninja-build pkg-confi
     libbrotli-dev libopus-dev libvorbis-dev libtheora-dev libvpx-dev libaom-dev libva-dev nasm \
     libegl-dev libgles-dev libgl-dev libgbm-dev \
     libgcrypt20-dev libdrm-dev zlib1g-dev
+# (the V4L2 stateless decoders find their devices through udev: GUdev, carried by gstreamer-bad; libudev is the system's)
+case "$TARGET" in
+    aarch64-*|armv7-*) apt-get install -y --no-install-recommends libgudev-1.0-dev ;;
+esac
 python3 -m venv /opt/venv
 /opt/venv/bin/pip install "meson==$MESON"
 export PATH=/opt/venv/bin:$PATH
@@ -167,6 +174,15 @@ build gst-plugins-good gstreamer-good -Dauto_features=disabled -Dorc=enabled -Dh
     $(printf -- '-D%s=enabled ' "${good_plugins[@]}")
 
 bad_plugins=(videoparsers mpegtsdemux opus va codectimestamper id3tag aom)
+# The hardware decoders beside VA-API: NVIDIA's NVDEC where NVIDIA's drivers are (x86_64, aarch64), the V4L2 stateless
+# decoders of ARM boards' video blocks (Rockchip's, Allwinner's, the Raspberry Pi 5's HEVC, i.MX 8's Hantro …)
+hw_plugins=()
+case "$TARGET" in
+    x86_64-*) hw_plugins=(nvcodec) ;;
+    aarch64-*) hw_plugins=(nvcodec v4l2codecs) ;;
+    armv7-*) hw_plugins=(v4l2codecs) ;;
+esac
+bad_plugins+=("${hw_plugins[@]}")
 build gst-plugins-bad gstreamer-bad -Dauto_features=disabled -Dorc=enabled -Dgpl=disabled \
     $(printf -- '-D%s=enabled ' "${bad_plugins[@]}")
 
@@ -226,6 +242,12 @@ for e in playbin3 decodebin3 uridecodebin3 appsink audioconvert scaletempo video
     "$S/gstreamer-core/bin/gst-inspect-1.0" --exists "$e" || { echo "::error::$e isn't there"; exit 1; }
 done
 "$S/gstreamer-core/bin/gst-launch-1.0" -q audiotestsrc num-buffers=50 ! audioconvert ! scaletempo ! fakesink
+# (the hardware decoders' plugins: built and loadable; their elements register only where the hardware is, which the
+# build's container hasn't got)
+for p in "${hw_plugins[@]}"; do
+    [ -f "$S/gstreamer-bad/lib/gstreamer-1.0/libgst$p.so" ] || { echo "::error::the $p plugin isn't there"; exit 1; }
+    "$S/gstreamer-core/bin/gst-inspect-1.0" "$p" > /dev/null || { echo "::error::the $p plugin doesn't load"; exit 1; }
+done
 if "$S/gstreamer-core/bin/gst-inspect-1.0" --exists x264enc; then echo "::error::a GPL plugin"; exit 1; fi
 "$S/gstreamer-core/bin/gst-launch-1.0" -q videotestsrc num-buffers=30 ! videoflip method=clockwise ! videoconvert \
     ! matroskamux ! filesink location="$WORK/t.mkv"
