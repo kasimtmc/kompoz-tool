@@ -11,6 +11,14 @@
 //! its helper processes beside its library (the package's build does), and a package's libraries find those of the
 //! packages they depend on by their RUNPATH (`$ORIGIN/../../<dependency>/lib`): the packages sit side by side,
 //! as in the store.
+//!
+//! libmpv has builds without some codecs' decoders (patent licensing): an app chooses one with its manifest's
+//! `mpv = { decoders_left_out = ["hevc", "vvc"] }` (the manifest standard's `mpv.decoders_left_out`), and its
+//! KompozR crates' `libmpv` is then that build's package ([`libmpv_package`], [`needed_by_app`]): installed by `kompoz
+//! add`, run with by `kompoz dev`, shipped by `kompoz package linux` (its AppImage, Flatpak and .tar.gz; the .deb,
+//! .rpm and AUR package depend on the system's libmpv, whose decoders are the distribution's). Only the sets the
+//! repository builds are taken ([`LIBMPV_WITHOUT`]: packages/libmpv-linux.sh `--decoders-left-out`, each a package
+//! of packages/packages.json), on Linux only (Windows' libmpv is mpv's own build, with every decoder).
 
 use crate::linked::Linked;
 use crate::repository::{self, INSTALLED_FILE};
@@ -19,6 +27,82 @@ use std::path::{Path, PathBuf};
 
 /// The folder beside the program in a package that has the packages (`lib/<package>/packages/<name>/`).
 pub const FOLDER: &str = "packages";
+
+/// libmpv's package, as kompoz-mpv's manifest names it (`prebuilt.linux`, its system library's `shipped`).
+pub const LIBMPV_PACKAGE: &str = "libmpv";
+
+/// The libmpv builds without codecs' decoders the repository offers, by the codecs they leave out (in order): each
+/// `packages/libmpv-linux.sh --decoders-left-out <codecs>`'s package, `libmpv-no-<codec>-<codec>…`, on Linux's
+/// targets of packages/packages.json (a test holds them to it).
+pub const LIBMPV_WITHOUT: &[&[&str]] = &[&["hevc", "vvc"]];
+
+/// The libmpv package of an app's `mpv.decoders_left_out`: `libmpv` where it names none, else the build offered
+/// without exactly those codecs' decoders (`libmpv-no-hevc-vvc`, the names in order, as the recipe names it); a
+/// codec no build leaves out, or a set none leaves out exactly, refused with what is offered.
+pub fn libmpv_package(left_out: &[String]) -> Result<String, String> {
+    let mut codecs: Vec<&str> = left_out.iter().map(String::as_str).collect();
+    codecs.sort_unstable();
+    codecs.dedup();
+    if codecs.is_empty() {
+        return Ok(LIBMPV_PACKAGE.to_string());
+    }
+    let offered = || LIBMPV_WITHOUT.iter().map(|set| format!("[{}]", set.join(", "))).collect::<Vec<_>>().join(", ");
+    if let Some(unknown) = codecs.iter().find(|c| !LIBMPV_WITHOUT.iter().any(|set| set.contains(c))) {
+        return Err(format!(
+            "[package.metadata.kompoz] mpv.decoders_left_out: {unknown:?} isn't a codec a libmpv package is built \
+             without (the packages leave out: {})",
+            offered()
+        ));
+    }
+    if !LIBMPV_WITHOUT.contains(&codecs.as_slice()) {
+        return Err(format!(
+            "[package.metadata.kompoz] mpv.decoders_left_out = [{}]: no libmpv package is built without exactly \
+             those decoders (the packages leave out: {})",
+            codecs.join(", "),
+            offered()
+        ));
+    }
+    Ok(format!("{LIBMPV_PACKAGE}-no-{}", codecs.join("-")))
+}
+
+/// The codecs a libmpv package's build leaves out, by its name (`libmpv-no-hevc-vvc`: hevc, vvc; `libmpv`: none).
+pub fn libmpv_left_out(package: &str) -> Vec<String> {
+    match package.strip_prefix(LIBMPV_PACKAGE).and_then(|rest| rest.strip_prefix("-no-")) {
+        Some(codecs) => codecs.split('-').map(String::from).collect(),
+        None => Vec::new(),
+    }
+}
+
+/// The prebuilt packages an app needs on `target` ([`needed`]), libmpv the build its manifest chooses
+/// (`mpv_left_out`: its `mpv.decoders_left_out`; refused where the set isn't offered). On a target with no such build
+/// (Windows': mpv's own, with every decoder) libmpv is left out: none there is what the app asks for, and its
+/// packaging refuses to ship one (package/windows.rs).
+pub fn needed_by_app(linked: &Linked, target: &str, mpv_left_out: &[String]) -> Result<Vec<String>, String> {
+    chosen(needed(linked, target), target, mpv_left_out)
+}
+
+/// `names` (a target's prebuilt packages) with libmpv the build of `mpv_left_out` ([`needed_by_app`]).
+fn chosen(mut names: Vec<String>, target: &str, mpv_left_out: &[String]) -> Result<Vec<String>, String> {
+    if mpv_left_out.is_empty() {
+        return Ok(names);
+    }
+    let package = libmpv_package(mpv_left_out)?;
+    if repository::target_os(target) == "linux" {
+        names.iter_mut().filter(|n| *n == LIBMPV_PACKAGE).for_each(|n| *n = package.clone());
+    } else {
+        names.retain(|n| n != LIBMPV_PACKAGE);
+    }
+    Ok(names)
+}
+
+/// The error of a target with no libmpv without the codecs' decoders.
+pub(crate) fn no_build_for(target: &str, left_out: &[String]) -> String {
+    format!(
+        "[package.metadata.kompoz] mpv.decoders_left_out = [{}]: no libmpv for {target} is built without them (the \
+         libmpv packages without decoders are Linux's; Windows' is mpv's own build, with every decoder)",
+        left_out.join(", ")
+    )
+}
 
 /// The prebuilt packages the crates an app links on `target` need there: their manifests' own
 /// (`[package.metadata.kompoz.prebuilt]`, by the target's OS), in the crates' order.
@@ -182,6 +266,96 @@ mod tests {
         assert_eq!(names, ["gstreamer-libav", "wpewebkit"]);
         assert!(missing.is_empty());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn an_apps_decoders_left_out_choose_an_offered_libmpv_build() {
+        let owned = |n: &[&str]| -> Vec<String> { n.iter().map(|s| s.to_string()).collect() };
+        assert_eq!(libmpv_package(&[]).unwrap(), "libmpv");
+        assert_eq!(libmpv_package(&owned(&["hevc", "vvc"])).unwrap(), "libmpv-no-hevc-vvc");
+        // (in any order, each once)
+        assert_eq!(libmpv_package(&owned(&["vvc", "hevc", "vvc"])).unwrap(), "libmpv-no-hevc-vvc");
+        let unknown = libmpv_package(&owned(&["hevc", "hvec"])).unwrap_err();
+        assert!(unknown.contains("\"hvec\" isn't a codec a libmpv package is built without"), "{unknown}");
+        assert!(unknown.contains("[hevc, vvc]"), "{unknown}");
+        let not_offered = libmpv_package(&owned(&["hevc"])).unwrap_err();
+        assert!(not_offered.contains("no libmpv package is built without exactly those decoders"), "{not_offered}");
+        assert_eq!(libmpv_left_out("libmpv-no-hevc-vvc"), ["hevc", "vvc"]);
+        assert!(libmpv_left_out("libmpv").is_empty() && libmpv_left_out("wpewebkit").is_empty());
+        for set in LIBMPV_WITHOUT {
+            let package = libmpv_package(&owned(set)).unwrap();
+            assert_eq!(libmpv_left_out(&package), owned(set));
+        }
+        // A target's packages: libmpv the build on Linux, left out on Windows (no such build there).
+        let hevc_vvc = owned(&["hevc", "vvc"]);
+        let linux = owned(&["gstreamer-core", "libmpv"]);
+        assert_eq!(chosen(linux.clone(), "aarch64-unknown-linux-gnu", &[]).unwrap(), linux);
+        assert_eq!(
+            chosen(linux, "aarch64-unknown-linux-gnu", &hevc_vvc).unwrap(),
+            ["gstreamer-core", "libmpv-no-hevc-vvc"]
+        );
+        assert_eq!(chosen(owned(&["lavapipe", "libmpv"]), "x86_64-pc-windows-msvc", &hevc_vvc).unwrap(), ["lavapipe"]);
+        assert!(chosen(owned(&["libmpv"]), "aarch64-unknown-linux-gnu", &owned(&["hevc"])).is_err());
+    }
+
+    /// Each build [`LIBMPV_WITHOUT`] offers is a package of packages/packages.json, built by libmpv-linux.sh for
+    /// Linux's targets, and the recipe's dry run names the same package and configures FFmpeg without the codecs'
+    /// decoders (each codec's own and its hardware ones); a codec's name it doesn't take refused.
+    #[cfg(unix)]
+    #[test]
+    fn the_offered_builds_are_the_recipes() {
+        let packages = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../packages");
+        let Ok(text) = std::fs::read_to_string(packages.join("packages.json")) else {
+            eprintln!("skipped: no packages/ beside the crate (a published crate's tests)");
+            return;
+        };
+        let meta = kompoz_api_index::json::parse(&text).unwrap();
+        let recipe = packages.join("libmpv-linux.sh");
+        let dry_run = |target: &str, args: &[&str]| {
+            let output = std::process::Command::new("bash")
+                .arg(&recipe)
+                .arg(target)
+                .args(args)
+                .arg("--dry-run")
+                .env("OUT", std::env::temp_dir())
+                .output()
+                .unwrap();
+            (output.status.success(), String::from_utf8_lossy(&output.stdout).into_owned())
+        };
+        for set in LIBMPV_WITHOUT {
+            let codecs: Vec<String> = set.iter().map(|s| s.to_string()).collect();
+            let name = libmpv_package(&codecs).unwrap();
+            let entry = meta
+                .get("packages")
+                .as_array()
+                .iter()
+                .find(|p| p.get("name").as_str() == Some(name.as_str()))
+                .cloned()
+                .unwrap_or_else(|| panic!("{name} isn't in packages/packages.json"));
+            let targets = entry.get("targets").strings();
+            assert!(!targets.is_empty() && targets.iter().all(|t| t.contains("-linux-")), "{targets:?}");
+            assert_eq!(entry.get("libraries").strings(), ["mpv"]);
+            for target in &targets {
+                // (the codecs given in another order: the package's name is the same)
+                let mut given: Vec<&str> = set.to_vec();
+                given.reverse();
+                let (ok, out) = dry_run(target, &["--decoders-left-out", &given.join(",")]);
+                assert!(ok, "{out}");
+                assert!(out.contains(&format!("package: {name} ({target})")), "{out}");
+                let patterns: Vec<String> = set.iter().flat_map(|c| [c.to_string(), format!("{c}_*")]).collect();
+                let line = out.lines().find(|l| l.starts_with("ffmpeg configure: ")).unwrap();
+                assert!(line.ends_with(&format!(" --disable-decoder={}", patterns.join(","))), "{line}");
+                assert!(
+                    line.contains(" --enable-libdav1d --enable-vaapi ") && !line.contains("--enable-gpl"),
+                    "{line}"
+                );
+            }
+        }
+        // libmpv itself: every decoder.
+        let (ok, out) = dry_run("x86_64-unknown-linux-gnu", &[]);
+        assert!(ok && out.contains("package: libmpv (x86_64-unknown-linux-gnu)"), "{out}");
+        assert!(!out.contains("--disable-decoder"), "{out}");
+        assert!(!dry_run("x86_64-unknown-linux-gnu", &["--decoders-left-out", "H.265"]).0);
     }
 
     #[test]

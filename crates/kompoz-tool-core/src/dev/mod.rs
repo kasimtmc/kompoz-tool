@@ -332,23 +332,25 @@ fn runnable(built: &Path, dir: &Path, n: u32) -> Result<PathBuf, String> {
 }
 
 /// On Linux, the environment that has the app load the store's prebuilt packages its KompozR libraries need
-/// (crate::prebuilt: GStreamer's, WPE WebKit, libmpv), GStreamer's registry in the session's folder; the packages
+/// (crate::prebuilt: GStreamer's, WPE WebKit, libmpv — the build its manifest chooses), GStreamer's registry in the session's folder; the packages
 /// that aren't installed said (the app uses the system's). None elsewhere, or where the app's libraries can't be read.
 fn prebuilt_env(app: &AppCrate, dir: &Path) -> Vec<(&'static str, String)> {
     if !cfg!(target_os = "linux") {
         return Vec::new();
     }
-    let linked = crate::package::host_target().and_then(|target| {
-        crate::linked::linked(&app.workspace, app.manifest.as_deref(), &app.package, &target).map(|l| (l, target))
+    // (libmpv the build the app's manifest chooses: `mpv.decoders_left_out`)
+    let needed = crate::package::host_target().and_then(|target| {
+        let (linked, own) = crate::linked::linked_app(&app.workspace, app.manifest.as_deref(), &app.package, &target)?;
+        Ok((crate::prebuilt::needed_by_app(&linked, &target, &own.mpv_decoders_left_out)?, target))
     });
-    let (linked, target) = match linked {
+    let (needed, target) = match needed {
         Ok(found) => found,
         Err(e) => {
             println!("dev: the app's KompozR libraries weren't read ({e}): the store's prebuilt packages aren't used");
             return Vec::new();
         }
     };
-    let (found, missing) = crate::prebuilt::linux_packages(&crate::prebuilt::needed(&linked, &target), &target);
+    let (found, missing) = crate::prebuilt::linux_packages(&needed, &target);
     for name in &missing {
         println!("dev: the prebuilt package {name} isn't installed for {target}: the app uses the system's");
     }

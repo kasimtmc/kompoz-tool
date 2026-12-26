@@ -131,6 +131,19 @@ runs this tool.
   workspace, which only KompozR's own apps have, and without features, so since KompozR's codecs became libraries
   of their own (stage 20) the module had no codecs. An app without kompoz-media gets no module (nothing to decode). `kompoz package web
   --threads` puts decoder-threads.wasm in the page's archive, to be served cross-origin isolated by the hosting.
+- libmpv without HEVC's and VVC's decoders (patent licensing): an app's `[package.metadata.kompoz] mpv = {
+  decoders_left_out = ["hevc", "vvc"] }` (the manifest standard's `mpv.decoders_left_out`, kompoz-api-index pinned
+  at KompozR 7e009073) chooses the prebuilt `libmpv-no-hevc-vvc`, which `kompoz add` installs, `kompoz dev` runs
+  with and `kompoz package linux` ships in the .tar.gz, AppImage and Flatpak (never the system's libmpv in its
+  place), after checking its libavcodec decodes neither codec (no `ff_<codec>*_decoder` symbol; loaded, where it is
+  the tool's architecture: `avcodec_find_decoder` null, no decoder of their ids). Only sets the repository builds
+  are taken (`prebuilt::LIBMPV_WITHOUT`, `libmpv_package`, `needed_by_app`), any other refused with what is
+  offered; the .deb, .rpm and AUR package still depend on the system's libmpv, and `kompoz package windows`
+  refuses to ship libmpv (`--no-mpv`, or `--mpv` with one's own build). The recipe: `packages/libmpv-linux.sh
+  --decoders-left-out hevc,vvc` (`--disable-decoder=hevc,hevc_*,vvc,vvc_*`, the configured build checked to have
+  no such decoder or hardware acceleration; `--dry-run` prints the package and the configure line),
+  `packages/verify-decoders.sh` and `packages/checks/decoders-check.c` run on its build and by `verify-linux.sh`,
+  two entries of the packages workflow's Linux matrix (`[only libmpv-no-hevc-vvc]`).
 - `kompoz-tool-core`: all of the above as a Rust API, for editor plugins and developer tools. Its `libraries`
   and `sha256` modules are now `kompoz-api-index`'s, re-exported (`libraries::Table::parse` takes the file's name
   and the mode; `libraries::TABLE` is `libraries::PATH`), and `android::bridges::Bridges` is a folder and KompozR's

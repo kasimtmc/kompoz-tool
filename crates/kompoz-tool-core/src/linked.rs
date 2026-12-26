@@ -74,6 +74,39 @@ pub(crate) fn linked(root: &Path, manifest: Option<&Path>, package: &str, target
     graph.linked(&table)
 }
 
+/// [`linked`], with the app's own `[package.metadata.kompoz]` read by the manifest standard (its package's in the
+/// same `cargo metadata`): what an app chooses of its crates' parts (`mpv.decoders_left_out`: which libmpv build).
+pub(crate) fn linked_app(
+    root: &Path,
+    manifest: Option<&Path>,
+    package: &str,
+    target: &str,
+) -> Result<(Linked, kompoz_api_index::manifest::App), String> {
+    let graph = Graph::of(root, manifest, package, target)?;
+    let metadata = json::parse(&graph.metadata)?;
+    let table = umbrella_table(&metadata)?;
+    let app = app_table(&metadata, package, manifest)?;
+    Ok((graph.linked(&table)?, app))
+}
+
+/// The package `package`'s `[package.metadata.kompoz]` in `cargo metadata`'s JSON (the one at `manifest` where
+/// several have its name), read by the manifest standard (`Null` where it has none: nothing said).
+pub(crate) fn app_table(
+    metadata: &Json,
+    package: &str,
+    manifest: Option<&Path>,
+) -> Result<kompoz_api_index::manifest::App, String> {
+    let wanted = manifest.and_then(|m| crate::project::canonical(m).ok());
+    let packages = metadata.get("packages").as_array();
+    let named: Vec<&Json> = packages.iter().filter(|p| p.get("name").as_str() == Some(package)).collect();
+    let at_manifest = named.iter().find(|p| {
+        let path = p.get("manifest_path").as_str().and_then(|m| crate::project::canonical(Path::new(m)).ok());
+        wanted.is_some() && path == wanted
+    });
+    let found = at_manifest.or(named.first()).ok_or_else(|| format!("cargo metadata: no package {package}"))?;
+    kompoz_api_index::manifest::App::read(package, found.get("metadata").get("kompoz"))
+}
+
 /// [`linked`] of cargo's two outputs already at hand: `cargo tree --prefix none --format {p}`'s lines and `cargo
 /// metadata`'s JSON.
 pub(crate) fn linked_of(metadata: &str, tree: &str, table: &Table) -> Result<Linked, String> {
@@ -217,6 +250,22 @@ mod tests {
         let linked = linked_of(metadata, "app v0.1.0\nkompoz-maps v1.0.0\n", &Table::default()).unwrap();
         assert_eq!(linked.libraries(), BTreeSet::from(["kompoz-maps"]));
         assert!(umbrella_table(&json::parse(metadata).unwrap()).unwrap().libraries.is_empty());
+    }
+
+    /// The app's own table, by the manifest standard: its package's in the graph's metadata (none: nothing said).
+    #[test]
+    fn the_apps_own_table_is_read() {
+        let metadata = json::parse(
+            r#"{"packages":[{"name":"kompoz-mpv","manifest_path":"/m/Cargo.toml","metadata":{"kompoz":{"part":"library"}}},
+                {"name":"gallery","manifest_path":"/g/Cargo.toml",
+                 "metadata":{"kompoz":{"id":"org.example.gallery","mpv":{"decoders_left_out":["hevc","vvc"]}}}},
+                {"name":"plain","manifest_path":"/p/Cargo.toml","metadata":null}]}"#,
+        )
+        .unwrap();
+        let app = app_table(&metadata, "gallery", None).unwrap();
+        assert_eq!((app.mpv, app.mpv_decoders_left_out), (Some(true), vec!["hevc".to_string(), "vvc".into()]));
+        assert_eq!(app_table(&metadata, "plain", None).unwrap(), Default::default());
+        assert!(app_table(&metadata, "nothing", None).is_err());
     }
 
     const CORE: &[&str] = &["kompoz-runtime", "kompoz-ui", "kompoz-foundation", "kompoz-platform", "kompoz-web"];

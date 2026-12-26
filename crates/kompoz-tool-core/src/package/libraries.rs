@@ -198,6 +198,205 @@ pub(crate) fn dynamic(bytes: &[u8]) -> Result<(Option<String>, Vec<String>), Str
     Ok((soname, needed))
 }
 
+/// The names of an ELF file's defined symbols: its dynamic ones (`.dynsym`) and its symbol table's (`.symtab`, where
+/// it isn't stripped) — ELF64, little-endian (x86_64's and aarch64's).
+pub(crate) fn defined_symbols(bytes: &[u8]) -> Result<Vec<String>, String> {
+    let u16_at = |o: usize| bytes.get(o..o + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize);
+    let u32_at = |o: usize| bytes.get(o..o + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()));
+    let u64_at = |o: usize| bytes.get(o..o + 8).map(|b| u64::from_le_bytes(b.try_into().unwrap()) as usize);
+    if bytes.get(..4) != Some(b"\x7fELF") || bytes.get(4) != Some(&2) || bytes.get(5) != Some(&1) {
+        return Err("not a 64-bit little-endian ELF file".into());
+    }
+    let bad = || "a broken ELF file".to_string();
+    let (shoff, shentsize, shnum) =
+        (u64_at(0x28).ok_or_else(bad)?, u16_at(0x3a).ok_or_else(bad)?, u16_at(0x3c).ok_or_else(bad)?);
+    // (each section: its type, offset, size, linked section, entry size)
+    let section = |i: usize| -> Result<(u32, usize, usize, usize, usize), String> {
+        let h = shoff + i * shentsize;
+        Ok((
+            u32_at(h + 4).ok_or_else(bad)?,
+            u64_at(h + 0x18).ok_or_else(bad)?,
+            u64_at(h + 0x20).ok_or_else(bad)?,
+            u32_at(h + 0x28).ok_or_else(bad)? as usize,
+            u64_at(h + 0x38).ok_or_else(bad)?,
+        ))
+    };
+    let mut names = Vec::new();
+    for i in 0..shnum {
+        let (kind, offset, size, link, entsize) = section(i)?;
+        // (SHT_SYMTAB, SHT_DYNSYM)
+        if !(kind == 2 || kind == 11) || entsize < 24 {
+            continue;
+        }
+        let (_, strings, strings_size, _, _) = section(link)?;
+        let table = bytes.get(strings..strings + strings_size).ok_or_else(bad)?;
+        for at in (offset..offset + size).step_by(entsize) {
+            let (name, shndx) = (u32_at(at).ok_or_else(bad)? as usize, u16_at(at + 6).ok_or_else(bad)?);
+            if shndx == 0 || name == 0 {
+                continue;
+            }
+            let rest = table.get(name..).ok_or_else(bad)?;
+            let end = rest.iter().position(|b| *b == 0).ok_or_else(bad)?;
+            names.push(String::from_utf8_lossy(&rest[..end]).into_owned());
+        }
+    }
+    Ok(names)
+}
+
+/// Whether a symbol is one of FFmpeg's decoders of `codec` (`ff_hevc_decoder`, `ff_hevc_v4l2m2m_decoder`).
+fn is_decoder_of(symbol: &str, codec: &str) -> bool {
+    symbol
+        .strip_prefix("ff_")
+        .and_then(|s| s.strip_prefix(codec))
+        .and_then(|s| s.strip_suffix("_decoder"))
+        .is_some_and(|middle| middle.is_empty() || middle.starts_with('_'))
+}
+
+/// FFmpeg's libavcodec in `lib` (a libmpv package's `lib/`) checked to decode none of `codecs`, as
+/// packages/verify-decoders.sh checks it where the package is built and verified: none of its symbols (its dynamic
+/// ones, and its symbol table's where it has one) is a decoder of them (`ff_<codec>_decoder`,
+/// `ff_<codec>_<…>_decoder`), and — on Linux, where it is built for the tool's own architecture (`target`) and loads
+/// here — loaded, it decodes none of them (each codec's id by its descriptor: `avcodec_find_decoder` null, no
+/// decoder of that id among `av_codec_iterate`'s). What was checked is said; what decodes one of them, or a codec
+/// libavcodec doesn't know, is the error.
+pub(crate) fn decoders_left_out(lib: &Path, codecs: &[String], target: &str) -> Result<String, String> {
+    let mut found: Vec<PathBuf> = std::fs::read_dir(lib)
+        .map_err(|e| format!("{}: {e}", lib.display()))?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("libavcodec.so.")))
+        .collect();
+    // (its soname: the shortest name)
+    found.sort_by_key(|p| (p.as_os_str().len(), p.clone()));
+    let avcodec = found.first().ok_or_else(|| format!("{}: no libavcodec.so.* (FFmpeg's) to check", lib.display()))?;
+    let name = avcodec.file_name().unwrap_or_default().to_string_lossy().into_owned();
+    let bytes = std::fs::read(avcodec).map_err(|e| format!("{}: {e}", avcodec.display()))?;
+    let symbols = defined_symbols(&bytes).map_err(|e| format!("{}: {e}", avcodec.display()))?;
+    for codec in codecs {
+        if let Some(s) = symbols.iter().find(|s| is_decoder_of(s, codec)) {
+            return Err(format!("{}: it has a decoder of {codec} ({s}), which it should leave out", avcodec.display()));
+        }
+    }
+    let list = codecs.join(", ");
+    let own_arch = target.split('-').next() == Some(std::env::consts::ARCH);
+    if !cfg!(target_os = "linux") || !own_arch {
+        return Ok(format!(
+            "{name}: no decoder of {list} among its symbols (another architecture's: not loaded here; its package's \
+             build loaded it)"
+        ));
+    }
+    match loaded_decoders(avcodec, codecs)? {
+        Loaded::Decoders(d) if d.is_empty() => Ok(format!(
+            "{name}: no decoder of {list} (its symbols; loaded: avcodec_find_decoder null, none among its decoders)"
+        )),
+        Loaded::Decoders(d) => {
+            Err(format!("{}: it decodes what it should leave out: {}", avcodec.display(), d.join(", ")))
+        }
+        Loaded::Not(why) => Ok(format!(
+            "{name}: no decoder of {list} among its symbols (not loaded here: {why}; its package's build loaded it)"
+        )),
+    }
+}
+
+/// What libavcodec loaded says.
+enum Loaded {
+    /// Its decoders of the codecs (`<codec>: <decoder>`), none where it has none.
+    Decoders(Vec<String>),
+    /// It doesn't load here (a library it needs isn't on this system): why.
+    Not(String),
+}
+
+/// libavcodec at `path` loaded (dlopen, its own namespace), asked for its decoders of `codecs` (module docs of
+/// [`decoders_left_out`]), unloaded.
+#[cfg(target_os = "linux")]
+fn loaded_decoders(path: &Path, codecs: &[String]) -> Result<Loaded, String> {
+    use std::ffi::{CStr, CString, c_char, c_int, c_void};
+    // (the leading fields of FFmpeg's public AVCodec and AVCodecDescriptor, the same in every version)
+    #[repr(C)]
+    struct Codec {
+        name: *const c_char,
+        long_name: *const c_char,
+        kind: c_int,
+        id: c_int,
+    }
+    #[repr(C)]
+    struct Descriptor {
+        id: c_int,
+    }
+    type Iterate = unsafe extern "C" fn(*mut *mut c_void) -> *const Codec;
+    type IsDecoder = unsafe extern "C" fn(*const Codec) -> c_int;
+    type ByName = unsafe extern "C" fn(*const c_char) -> *const Descriptor;
+    type Find = unsafe extern "C" fn(c_int) -> *const Codec;
+    let file = CString::new(path.as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
+    let names =
+        codecs.iter().map(|c| CString::new(c.as_str())).collect::<Result<Vec<_>, _>>().map_err(|e| e.to_string())?;
+    // SAFETY: dlopen of a path, its error read right after; the handle closed below.
+    let handle = unsafe { libc::dlopen(file.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
+    if handle.is_null() {
+        // SAFETY: dlerror's text, valid until the next dl call.
+        let why = unsafe { libc::dlerror() };
+        let why = if why.is_null() { "dlopen failed".into() } else { unsafe { CStr::from_ptr(why) }.to_string_lossy() };
+        return Ok(Loaded::Not(why.into_owned()));
+    }
+    // SAFETY: each function looked up by its name in libavcodec, called with its C signature (FFmpeg's API: these
+    // functions have had these signatures since FFmpeg 4.4); the codecs and descriptors it returns are its own static
+    // data, read only while it is loaded.
+    let result = unsafe {
+        let symbol = |name: &CStr| libc::dlsym(handle, name.as_ptr());
+        let (iterate, is_decoder, by_name, find) = (
+            symbol(c"av_codec_iterate"),
+            symbol(c"av_codec_is_decoder"),
+            symbol(c"avcodec_descriptor_get_by_name"),
+            symbol(c"avcodec_find_decoder"),
+        );
+        if iterate.is_null() || is_decoder.is_null() || by_name.is_null() || find.is_null() {
+            Err(format!("{}: not libavcodec (its functions aren't there)", path.display()))
+        } else {
+            let iterate: Iterate = std::mem::transmute(iterate);
+            let is_decoder: IsDecoder = std::mem::transmute(is_decoder);
+            let by_name: ByName = std::mem::transmute(by_name);
+            let find: Find = std::mem::transmute(find);
+            let mut decoders = Vec::new();
+            let mut unknown = None;
+            for (codec, c_name) in codecs.iter().zip(&names) {
+                let descriptor = by_name(c_name.as_ptr());
+                if descriptor.is_null() {
+                    unknown = Some(codec.clone());
+                    break;
+                }
+                let id = (*descriptor).id;
+                let named = |c: *const Codec| CStr::from_ptr((*c).name).to_string_lossy().into_owned();
+                let first = find(id);
+                if !first.is_null() {
+                    decoders.push(format!("{codec}: {} (avcodec_find_decoder)", named(first)));
+                }
+                let mut at: *mut c_void = std::ptr::null_mut();
+                loop {
+                    let c = iterate(&mut at);
+                    if c.is_null() {
+                        break;
+                    }
+                    if (*c).id == id && is_decoder(c) != 0 && c != first {
+                        decoders.push(format!("{codec}: {}", named(c)));
+                    }
+                }
+            }
+            match unknown {
+                Some(codec) => Err(format!("{}: libavcodec knows no codec {codec:?}", path.display())),
+                None => Ok(Loaded::Decoders(decoders)),
+            }
+        }
+    };
+    // SAFETY: the handle dlopen gave, nothing of it used after.
+    unsafe { libc::dlclose(handle) };
+    result
+}
+
+#[cfg(not(target_os = "linux"))]
+fn loaded_decoders(_path: &Path, _codecs: &[String]) -> Result<Loaded, String> {
+    Ok(Loaded::Not("not a Linux system".into()))
+}
+
 /// `libmpv` and the libraries it needs that are not the system's (each found as the dynamic linker would), copied
 /// into `into` under their names, with the list of them in the order to load them (a library's own before it).
 /// The list's names.
@@ -285,6 +484,50 @@ mod tests {
         assert_eq!(soname.as_deref(), Some("libc.so.6"));
         assert!(glibc_needed(&exe).unwrap().is_some_and(|(major, minor)| major == 2 && minor >= 2));
         assert!(dynamic(b"not elf").is_err());
+    }
+
+    #[test]
+    fn decoder_symbols_are_told_apart() {
+        assert!(is_decoder_of("ff_hevc_decoder", "hevc"));
+        assert!(is_decoder_of("ff_hevc_v4l2m2m_decoder", "hevc"));
+        assert!(!is_decoder_of("ff_hevc_parser", "hevc"));
+        assert!(!is_decoder_of("ff_hevcx_decoder", "hevc"));
+        assert!(!is_decoder_of("ff_vvc_decoder", "hevc"));
+        assert!(defined_symbols(b"not an ELF file").is_err());
+        // (the test's own program: its symbols read, this function's among them where it isn't stripped)
+        let exe = std::fs::read(std::env::current_exe().unwrap()).unwrap();
+        if cfg!(target_os = "linux") {
+            assert!(!defined_symbols(&exe).unwrap().is_empty());
+        }
+    }
+
+    /// The check on the system's own FFmpeg, where it has one (every decoder: HEVC's found), against a codec no
+    /// FFmpeg decodes (TrueType fonts, an attachment's) and one it doesn't know.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn decoders_left_out_are_checked_on_libavcodec() {
+        let arch = std::env::consts::ARCH;
+        let target = format!("{arch}-unknown-linux-gnu");
+        let Some(avcodec) = (58..=70).find_map(|v| find_library(&format!("libavcodec.so.{v}"))) else {
+            eprintln!("skipped: no libavcodec here");
+            return;
+        };
+        let exe = std::env::current_exe().unwrap();
+        let dir = exe.ancestors().nth(2).unwrap().join("tmp").join(format!("kompoz-decoders-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::os::unix::fs::symlink(&avcodec, dir.join(avcodec.file_name().unwrap())).unwrap();
+        let codecs = |c: &[&str]| -> Vec<String> { c.iter().map(|s| s.to_string()).collect() };
+        let e = decoders_left_out(&dir, &codecs(&["hevc"]), &target).unwrap_err();
+        assert!(e.contains("hevc: hevc (avcodec_find_decoder)"), "{e}");
+        let said = decoders_left_out(&dir, &codecs(&["ttf"]), &target).unwrap();
+        assert!(said.contains("no decoder of ttf"), "{said}");
+        assert!(decoders_left_out(&dir, &codecs(&["no_such_codec"]), &target).unwrap_err().contains("knows no codec"));
+        // Another architecture's: its symbols only.
+        let other = if arch == "x86_64" { "aarch64-unknown-linux-gnu" } else { "x86_64-unknown-linux-gnu" };
+        assert!(decoders_left_out(&dir, &codecs(&["hevc"]), other).unwrap().contains("not loaded here"));
+        assert!(decoders_left_out(&dir.join("none"), &codecs(&["hevc"]), &target).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
