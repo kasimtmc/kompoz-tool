@@ -125,6 +125,12 @@ runs this tool.
 - The threaded decoding module (`kompoz web build|serve --threads`) has the codec libraries the app links
   (kompoz-web-decoder's features of their names), as KompozR's xtask built it; the xtask's web checks now build the
   page with this tool.
+- `--threads` (`kompoz web build|serve`, `dev web`, and now `kompoz package web`) builds the threaded decoding
+  module of what the app links: kompoz-web-decoder from the KompozR checkout the app takes kompoz-media from, with
+  the codec libraries the app links as its features. Before, the module was built as a package of the app's
+  workspace, which only KompozR's own apps have, and without features, so since KompozR's codecs became libraries
+  of their own (stage 20) the module had no codecs. An app without kompoz-media gets no module (nothing to decode). `kompoz package web
+  --threads` puts decoder-threads.wasm in the page's archive, to be served cross-origin isolated by the hosting.
 - `kompoz-tool-core`: all of the above as a Rust API, for editor plugins and developer tools. Its `libraries`
   and `sha256` modules are now `kompoz-api-index`'s, re-exported (`libraries::Table::parse` takes the file's name
   and the mode; `libraries::TABLE` is `libraries::PATH`), and `android::bridges::Bridges` is a folder and KompozR's
