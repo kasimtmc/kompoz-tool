@@ -99,6 +99,10 @@ runs this tool.
   gstreamer-libav package's summary says FFmpeg is linked into its plugin (it was "shared").
 - `windows-dist`: a program importing MinGW's `libstdc++-6.dll` is told how KompozR's build helper links that
   runtime in (`kompoz_platform::build::windows_resources` with MinGW-w64's `g++` for the target).
+- The .deb of an app with the WebView recommends `libwpewebkit-2.0-1 (>= 2.50)` (KompozR reads WPE 2.5x's platform
+  API; Debian trixie's 2.48 is too old, forky's and sid's do).
+- The Gradle-free Android build merges the app crate's own manifest, `app/src/<crate>/AndroidManifest.xml` (the
+  showcase's permissions), as the app's build.gradle.kts does for that crate only, before the linked modules' parts.
 - No copies of KompozR's readers (kompoz-api-index pinned at KompozR 5ec4e73e): JSON, XML, zip and PNG are the
   index's (`json`, `xml`, and with its `archives` feature `jar`, `png`); an app's `[package.metadata.kompoz]` is
   read by the manifest standard's keys (`manifest::App::read`: the id, MIME types and `opens` checked there;

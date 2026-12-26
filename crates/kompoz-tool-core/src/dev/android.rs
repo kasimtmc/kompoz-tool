@@ -208,6 +208,7 @@ fn without_gradle(
         label: app.label.clone(),
         version_name: app.version.clone(),
         library: app.package.replace('-', "_"),
+        krate: app.package.clone(),
         modules: modules.iter().map(|m| m.krate.clone()).collect(),
         libraries: vec![(abi.to_string(), library.to_path_buf())],
         bridges,

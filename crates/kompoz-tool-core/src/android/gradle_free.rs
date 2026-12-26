@@ -40,6 +40,9 @@ pub struct Input {
     pub version_name: String,
     /// Its library's name (`lib<library>.so`).
     pub library: String,
+    /// Its crate's name (`showcase`): the app project's `src/<crate>/AndroidManifest.xml`, where it has one, is the
+    /// crate's own (as the app's build.gradle.kts merges it for that crate only).
+    pub krate: String,
     /// The KompozR crates with Android modules it links.
     pub modules: Vec<String>,
     /// Its native libraries: ABI and file.
@@ -401,6 +404,21 @@ fn compiled(aapt2: &Path, res: &Path, cache: &Path, name: &str) -> Result<PathBu
     Ok(out)
 }
 
+/// The app project's own manifests merged into its main one, as its build.gradle.kts merges them: the app crate's
+/// (`src/<crate>/AndroidManifest.xml`: what that crate alone asks for), then each linked KompozR module's part
+/// (`src/<library>/AndroidManifest.xml`, `kompoz-` left off; none for kompoz-platform's), where the project has them.
+fn own_manifests(app: &Path, krate: &str, modules: &[String]) -> Vec<PathBuf> {
+    let own = |name: &str| app.join("src").join(name).join("AndroidManifest.xml");
+    let mut out: Vec<PathBuf> = Some(own(krate)).filter(|p| !krate.is_empty() && p.is_file()).into_iter().collect();
+    for module in modules.iter().filter(|m| *m != "kompoz-platform") {
+        let path = own(module.trim_start_matches("kompoz-"));
+        if path.is_file() && !out.contains(&path) {
+            out.push(path);
+        }
+    }
+    out
+}
+
 /// The APK (and the bundle) of `input`.
 pub fn build(input: &Input) -> Result<Output, String> {
     let app = input.project.join("app");
@@ -422,11 +440,8 @@ pub fn build(input: &Input) -> Result<Output, String> {
     };
     let app_manifest = parse_manifest(&main.join("AndroidManifest.xml"))?;
     let mut libraries = Vec::new();
-    for krate in &input.modules {
-        let own = app.join("src").join(krate.trim_start_matches("kompoz-")).join("AndroidManifest.xml");
-        if krate != "kompoz-platform" && own.is_file() {
-            libraries.push(manifest::Library { package: input.id.clone(), manifest: parse_manifest(&own)? });
-        }
+    for own in own_manifests(&app, &input.krate, &input.modules) {
+        libraries.push(manifest::Library { package: input.id.clone(), manifest: parse_manifest(&own)? });
     }
     for b in bundles.iter().rev() {
         let path = b.dir.join("AndroidManifest.xml");
@@ -711,6 +726,24 @@ fn native_pb(abis: &BTreeSet<&str>) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_app_crates_own_manifest_is_merged_then_the_modules_parts() {
+        let app = std::env::temp_dir().join(format!("kompoz-own-manifests-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&app);
+        for dir in ["showcase", "media-session", "camera", "platform"] {
+            std::fs::create_dir_all(app.join("src").join(dir)).unwrap();
+            std::fs::write(app.join("src").join(dir).join("AndroidManifest.xml"), "<manifest/>").unwrap();
+        }
+        let modules: Vec<String> = ["kompoz-platform", "kompoz-media-session"].map(String::from).to_vec();
+        let own = |krate: &str| own_manifests(&app, krate, &modules);
+        let at = |name: &str| app.join("src").join(name).join("AndroidManifest.xml");
+        // (the showcase's own permissions, then the linked media-session's part; not the camera's, not linked)
+        assert_eq!(own("showcase"), [at("showcase"), at("media-session")]);
+        // (another crate of the same project: not the showcase's)
+        assert_eq!(own("counter"), [at("media-session")]);
+        let _ = std::fs::remove_dir_all(&app);
+    }
 
     #[test]
     fn the_gradle_files_numbers_are_read() {

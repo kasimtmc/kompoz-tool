@@ -126,6 +126,7 @@ fn without_gradle(
         label: app.name.clone(),
         version_name: app.version.clone(),
         library: app.package.replace('-', "_"),
+        krate: app.package.clone(),
         modules: modules.iter().map(|m| m.krate.clone()).collect(),
         libraries,
         bridges,

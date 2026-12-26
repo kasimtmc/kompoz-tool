@@ -298,7 +298,8 @@ pub(crate) fn deb_control(app: &App, arch: &str, installed_kib: u64, needs: &Nee
         ]);
     }
     if needs.wpe {
-        recommends.push("libwpewebkit-2.0-1");
+        // (2.50 or later: KompozR's WebView reads 2.5x's platform API; Debian trixie's 2.48 is too old)
+        recommends.push("libwpewebkit-2.0-1 (>= 2.50)");
     }
     // (lines of at most 80 columns with their leading space)
     let body: String = wrapped(description_of(app), 79)
@@ -749,7 +750,7 @@ mod tests {
         // (the media library's GStreamer, the WebView's WPE WebKit: only where the app has them)
         let both = Needs { gstreamer: true, wpe: true, ..needs() };
         let control = deb_control(&sample_app(), "x86_64", 1234, &both);
-        assert!(control.contains(", gstreamer1.0-plugins-good, libwpewebkit-2.0-1\n"), "{control}");
+        assert!(control.contains(", gstreamer1.0-plugins-good, libwpewebkit-2.0-1 (>= 2.50)\n"), "{control}");
         let spec = rpm_spec(&sample_app(), Path::new("/w/tree"), &[], &both);
         assert!(spec.contains("\nRecommends: libgstreamer-1.0.so.0()(64bit)\n"), "{spec}");
         assert!(spec.contains("\nRecommends: libWPEWebKit-2.0.so.1()(64bit)\n"), "{spec}");
