@@ -1,3 +1,4 @@
+import java.io.ByteArrayOutputStream
 import javax.inject.Inject
 import org.gradle.process.ExecOperations
 
@@ -112,7 +113,7 @@ abstract class CargoNdk : DefaultTask() {
      * workspace the crate is a member of, which may be above its own folder (an app inside another workspace).
      */
     private fun cargoTargetDirectory(): File {
-        val metadata = java.io.ByteArrayOutputStream()
+        val metadata = ByteArrayOutputStream()
         exec.exec {
             workingDir = File(workspace.get())
             executable = "cargo"
