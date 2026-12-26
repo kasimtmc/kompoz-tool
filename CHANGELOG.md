@@ -82,6 +82,21 @@ runs this tool.
   0.4.0's table, which has none, is 1.0): a newer minor's unknown kinds of record are left out, a newer major is
   refused, saying so — "this KompozR's table of libraries (format 2.0) is newer than this kompoz tool
   understands (format 1.1): update the tool".
+- `kompoz web` and `kompoz dev web` check the web's toolchain before building: one without rust-src (the web's
+  std is rebuilt from it) or not installed at all is refused with the command to run (`rustup component add
+  rust-src --toolchain nightly-2026-11-13`), and another nightly that has it is named as the other way
+  (`KOMPOZ_WEB_TOOLCHAIN=nightly`). Nothing is installed by the tool.
+- The Gradle project's cargo-ndk task finds the library where cargo built it: the target directory cargo reports
+  for the crate (`cargo metadata`'s `target_directory`), so an app that is a member of a bigger workspace (its
+  target/ above its own folder) builds with Gradle without `CARGO_TARGET_DIR`. (KompozR's showcase has the same
+  task; the tool's copy is its.)
+- `kompoz new` writes `.icon_bytes(kompoz::app_icon!())` in the program where the app's KompozR has the macro (a
+  checkout that has it, a Git branch or revision, a tag or version of 0.5.0 or later): the packages' icon is the
+  running app's own from its start, before a window's or a tray's.
+- The packages workflow: a target with no packages in a partial run (`[only …]`) has nothing to verify instead of
+  failing; ARMv7's packages (WPE WebKit, GStreamer) are verified too, in an emulated armhf Ubuntu 24.04 container,
+  installed by the runner's tool into a store mounted at the same path (`verify-linux.sh --installed`). The
+  gstreamer-libav package's summary says FFmpeg is linked into its plugin (it was "shared").
 - `kompoz-tool-core`: all of the above as a Rust API, for editor plugins and developer tools. Its `libraries`
   and `sha256` modules are now `kompoz-api-index`'s, re-exported (`libraries::Table::parse` takes the file's name
   and the mode; `libraries::TABLE` is `libraries::PATH`), and `android::bridges::Bridges` is a folder and KompozR's
