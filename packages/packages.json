@@ -84,7 +84,7 @@
    "version": "1.28.10",
    "revision": 1,
    "recipe": "gstreamer.sh",
-   "summary": "gst-libav over FFmpeg's decoders of H.264, H.265, AAC, MP3 and AC-3 (FFmpeg 8.1.4 built LGPL, shared)",
+   "summary": "gst-libav over FFmpeg's decoders of H.264, H.265, AAC, MP3 and AC-3 (FFmpeg 8.1.4 built LGPL, linked into the plugin)",
    "license": "LGPL-2.1-or-later",
    "libraries": [
     "webview"

@@ -210,7 +210,9 @@ jobs:
           path: repository
           retention-days: 14
 
-  # The Linux packages used from a store on Ubuntu 24.04 (built on Debian 12).
+  # The Linux packages used from a store on Ubuntu 24.04 (built on Debian 12); ARMv7's in an emulated armhf Ubuntu
+  # 24.04 container (no ARMv7 runner), installed into the store by the runner's tool outside it. A target with no
+  # packages in a partial run (`[only …]`) has nothing to verify; in a whole run that is an error.
   verify:
     needs: [assemble]
     if: ${{ !cancelled() && needs.assemble.result == 'success' }}
@@ -220,7 +222,14 @@ jobs:
         include:
           - { target: x86_64-unknown-linux-gnu, runner: ubuntu-24.04 }
           - { target: aarch64-unknown-linux-gnu, runner: ubuntu-24.04-arm }
+          - { target: armv7-unknown-linux-gnueabihf, runner: ubuntu-24.04, platform: linux/arm/v7 }
     runs-on: ${{ matrix.runner }}
+    env:
+      PARTIAL: ${{ contains(github.event.head_commit.message, '[only') }}
+      LIBRARIES: >-
+        libglib2.0-dev glib-networking libva2 libva-drm2 libva-x11-2 libva-wayland2 libpulse0 libasound2t64
+        libpipewire-0.3-0t64 libegl1 libgles2 libgbm1 libdrm2 libwayland-client0 libwayland-egl1 libxkbcommon0
+        libfontconfig1 libfreetype6 libepoxy0
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -231,11 +240,23 @@ jobs:
         with:
           name: kompoz-tool
           path: tool
-      - name: Use them from the store
+      - name: The packages of ${{ matrix.target }}
+        id: names
         run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends libglib2.0-dev glib-networking \
-            libva2 libva-drm2 libva-x11-2 libva-wayland2 libpulse0 libasound2t64 libpipewire-0.3-0t64 libegl1 libgles2 \
-            libgbm1 libdrm2 libwayland-client0 libwayland-egl1 libxkbcommon0 libfontconfig1 libfreetype6 libepoxy0
+          names=$(python3 -c "import json,sys; print(' '.join(p['name'] for p in json.load(open('repository/index.json'))['packages'] if any(a['target']==sys.argv[1] for a in p['archives'])))" ${{ matrix.target }})
+          if [ -z "$names" ]; then
+            if [ "$PARTIAL" = true ]; then
+              echo "a partial run: no packages for ${{ matrix.target }}, nothing to verify"
+            else
+              echo "::error::no packages for ${{ matrix.target }} in a whole run"
+              exit 1
+            fi
+          fi
+          echo "names=$names" >> "$GITHUB_OUTPUT"
+      - if: ${{ steps.names.outputs.names != '' && !matrix.platform }}
+        name: Use them from the store
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends $LIBRARIES
           chmod +x tool/kompoz
           if [ "$(uname -m)" != x86_64 ]; then
             curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
@@ -243,5 +264,21 @@ jobs:
             cargo build --release -p kompoz-tool
             cp target/release/kompoz tool/kompoz
           fi
-          names=$(python3 -c "import json,sys; print(' '.join(p['name'] for p in json.load(open('repository/index.json'))['packages'] if any(a['target']==sys.argv[1] for a in p['archives'])))" ${{ matrix.target }})
-          bash packages/verify-linux.sh tool/kompoz repository ${{ matrix.target }} $names
+          bash packages/verify-linux.sh tool/kompoz repository ${{ matrix.target }} ${{ steps.names.outputs.names }}
+      - if: ${{ steps.names.outputs.names != '' && matrix.platform }}
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm
+      - if: ${{ steps.names.outputs.names != '' && matrix.platform }}
+        name: Use them from the store (emulated)
+        run: |
+          chmod +x tool/kompoz
+          store=$PWD/store
+          KOMPOZ_PACKAGES_HOME=$store XDG_CACHE_HOME=$store/cache tool/kompoz packages install \
+            ${{ steps.names.outputs.names }} --target ${{ matrix.target }} --repository repository --yes
+          KOMPOZ_PACKAGES_HOME=$store tool/kompoz packages list --target ${{ matrix.target }}
+          # (the store at the path it was installed at)
+          docker run --rm --platform ${{ matrix.platform }} -v "$PWD:$PWD" -w "$PWD" -e LIBRARIES -e WPE_TIMEOUT=1500 ubuntu:24.04 bash -c \
+            "apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \$LIBRARIES \
+              gcc libc6-dev pkg-config file python3 ca-certificates >/dev/null \
+             && bash packages/verify-linux.sh --installed '$store' ${{ matrix.target }} ${{ steps.names.outputs.names }}"

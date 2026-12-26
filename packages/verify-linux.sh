@@ -5,16 +5,32 @@
 # found beside it).
 #
 #   verify-linux.sh <kompoz> <repository dir> <target triple> <package>…
+#   verify-linux.sh --installed <store> <target triple> <package>…
+#
+# With --installed the packages are in <store> already (`KOMPOZ_PACKAGES_HOME=<store> kompoz packages install …`
+# run outside): an emulated system's check (ARMv7, in an armhf container), which the tool built for the runner
+# can't run in. The store keeps its path: mount it at the same one.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
-KOMPOZ=$(realpath "$1")
-REPO=$(realpath "$2")
-TARGET=$3
-shift 3
-STORE=$(mktemp -d)
+if [ "$1" = --installed ]; then
+    STORE=$(realpath "$2")
+    TARGET=$3
+    shift 3
+    OWN_STORE=
+else
+    KOMPOZ=$(realpath "$1")
+    REPO=$(realpath "$2")
+    TARGET=$3
+    shift 3
+    STORE=$(mktemp -d)
+    OWN_STORE=1
+fi
+[ $# -gt 0 ] || { echo "::error::verify-linux.sh: no packages named for $TARGET"; exit 1; }
 export KOMPOZ_PACKAGES_HOME=$STORE XDG_CACHE_HOME=$STORE/cache
-"$KOMPOZ" packages install "$@" --target "$TARGET" --repository "$REPO" --yes
-"$KOMPOZ" packages list --target "$TARGET"
+if [ -n "$OWN_STORE" ]; then
+    "$KOMPOZ" packages install "$@" --target "$TARGET" --repository "$REPO" --yes
+    "$KOMPOZ" packages list --target "$TARGET"
+fi
 S=$STORE/$TARGET
 WORK=$(mktemp -d)
 # (GStreamer's packages found as an app finds them: package/linux.rs's launcher, prebuilt.rs)
@@ -65,8 +81,10 @@ for name in "$@"; do
             ;;
         wpewebkit)
             gcc -o "$WORK/wpe-check" "$HERE/checks/wpe-check.c" $(pkg-config --cflags --libs gobject-2.0) -ldl
-            timeout 300 "$WORK/wpe-check" "$S/wpewebkit/lib/libWPEWebKit-2.0.so.1" media
+            # (WPE_TIMEOUT: an emulated system's is slower)
+            timeout "${WPE_TIMEOUT:-300}" "$WORK/wpe-check" "$S/wpewebkit/lib/libWPEWebKit-2.0.so.1" media
             ;;
     esac
 done
-rm -rf "$STORE" "$WORK"
+rm -rf "$WORK"
+[ -z "$OWN_STORE" ] || rm -rf "$STORE"
