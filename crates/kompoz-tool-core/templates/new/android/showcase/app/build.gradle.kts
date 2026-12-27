@@ -146,9 +146,15 @@ val cargoNdk = tasks.register<CargoNdk>("cargoNdk") {
 val mediaManifest: File? = file("src/media-session/AndroidManifest.xml")
     .takeIf { it.isFile && ":kompoz-media-session" in gradle.extra["kompozrModules"] as List<String> }
 
+// (the showcase's own permissions — the network for AsyncImage, the permissions section's microphone, location and
+// all files access —, merged only into the showcase: a check app hosted here asks for its modules' alone, as a real
+// app does)
+val showcaseManifest: File? = file("src/showcase/AndroidManifest.xml").takeIf { rustCrate == "showcase" }
+
 androidComponents {
     onVariants { variant ->
         mediaManifest?.let { variant.sources.manifests.addStaticManifestFile(it.path) }
+        showcaseManifest?.let { variant.sources.manifests.addStaticManifestFile(it.path) }
         variant.sources.jniLibs?.addGeneratedSourceDirectory(cargoNdk, CargoNdk::output)
     }
 }
