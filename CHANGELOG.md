@@ -145,7 +145,9 @@ runs this tool.
   hevc,vvc` (`--disable-decoder=hevc,hevc_*,vvc,vvc_*` and `--disable-encoder=` the same, the configured build
   checked to have no such decoder, encoder or hardware acceleration; `--dry-run` prints the package and the
   configure line), `packages/verify-codecs.sh` and `packages/checks/codecs-check.c` run on its build and by
-  `verify-linux.sh`, two entries of the packages workflow's Linux matrix (`[only libmpv-no-hevc-vvc]`).
+  `verify-linux.sh`, two entries of the packages workflow's Linux matrix (`[only libmpv-no-hevc-vvc]`). The loaded
+  check is built only on Linux, where it runs (the tool didn't build with warnings denied on Windows and macOS: its
+  result's kind was never made there).
 - `kompoz-tool-core`: all of the above as a Rust API, for editor plugins and developer tools. Its `libraries`
   and `sha256` modules are now `kompoz-api-index`'s, re-exported (`libraries::Table::parse` takes the file's name
   and the mode; `libraries::TABLE` is `libraries::PATH`), and `android::bridges::Bridges` is a folder and KompozR's

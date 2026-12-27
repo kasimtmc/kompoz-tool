@@ -284,26 +284,32 @@ pub(crate) fn codecs_left_out(lib: &Path, codecs: &[String], target: &str) -> Re
     }
     let list = codecs.join(", ");
     let own_arch = target.split('-').next() == Some(std::env::consts::ARCH);
-    if !cfg!(target_os = "linux") || !own_arch {
-        return Ok(format!(
-            "{name}: no decoder or encoder of {list} among its symbols (another architecture's: not loaded here; its \
-             package's build loaded it)"
-        ));
+    // (loaded and asked where it can be: a Linux system of its architecture)
+    #[cfg(target_os = "linux")]
+    if own_arch {
+        return match loaded_codecs(avcodec, codecs)? {
+            Loaded::Codecs(c) if c.is_empty() => Ok(format!(
+                "{name}: no decoder or encoder of {list} (its symbols; loaded: avcodec_find_decoder and \
+                 avcodec_find_encoder null, none among its codecs)"
+            )),
+            Loaded::Codecs(c) => {
+                Err(format!("{}: it has what it should leave out: {}", avcodec.display(), c.join(", ")))
+            }
+            Loaded::Not(why) => Ok(format!(
+                "{name}: no decoder or encoder of {list} among its symbols (not loaded here: {why}; its package's \
+                 build loaded it)"
+            )),
+        };
     }
-    match loaded_codecs(avcodec, codecs)? {
-        Loaded::Codecs(c) if c.is_empty() => Ok(format!(
-            "{name}: no decoder or encoder of {list} (its symbols; loaded: avcodec_find_decoder and \
-             avcodec_find_encoder null, none among its codecs)"
-        )),
-        Loaded::Codecs(c) => Err(format!("{}: it has what it should leave out: {}", avcodec.display(), c.join(", "))),
-        Loaded::Not(why) => Ok(format!(
-            "{name}: no decoder or encoder of {list} among its symbols (not loaded here: {why}; its package's build \
-             loaded it)"
-        )),
-    }
+    let why = if own_arch { "not a Linux system" } else { "another architecture's" };
+    Ok(format!(
+        "{name}: no decoder or encoder of {list} among its symbols (not loaded here: {why}; its package's build loaded \
+         it)"
+    ))
 }
 
 /// What libavcodec loaded says.
+#[cfg(target_os = "linux")]
 enum Loaded {
     /// Its decoders and encoders of the codecs (`<codec>: a decoder <name>`), none where it has none.
     Codecs(Vec<String>),
@@ -408,11 +414,6 @@ fn loaded_codecs(path: &Path, codecs: &[String]) -> Result<Loaded, String> {
     // SAFETY: the handle dlopen gave, nothing of it used after.
     unsafe { libc::dlclose(handle) };
     result
-}
-
-#[cfg(not(target_os = "linux"))]
-fn loaded_codecs(_path: &Path, _codecs: &[String]) -> Result<Loaded, String> {
-    Ok(Loaded::Not("not a Linux system".into()))
 }
 
 /// `libmpv` and the libraries it needs that are not the system's (each found as the dynamic linker would), copied
