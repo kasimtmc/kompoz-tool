@@ -19,7 +19,9 @@
 //!
 //! (stage 20) The APK has KompozR's Android modules of the crates the app links, no others (linked.rs says the
 //! rule): `--check` compares Gradle's list with the tool's, and checks that no permission of a module left out is in
-//! the merged manifest — Gradle's or the tool's.
+//! the merged manifest — Gradle's or the tool's —, and that it has the `<queries>` packages the app's
+//! `[package.metadata.kompoz.android.queries]` names (a project whose Gradle settings predate the key has none:
+//! `kompoz new --android`'s settings write them).
 
 use super::app::App;
 use super::{Options, copy, run_checked};
@@ -135,6 +137,7 @@ fn without_gradle(
         signer,
         signer_name,
         bundle: o.bundle,
+        cargo_manifest: app.android_manifest.clone(),
     };
     let output = gradle_free::build(&input)?;
     write(places.apk, &output.apk)?;
@@ -231,15 +234,10 @@ fn check_modules(
             if sorted != theirs {
                 return Err(format!("{}: Gradle's modules {theirs:?}, the app's crates' {sorted:?}", list.display()));
             }
-            let (variant, task) = if release { ("release", "Release") } else { ("debug", "Debug") };
-            let merged = project.join(format!(
-                "app/build/intermediates/merged_manifest/{variant}/process{task}MainManifest/AndroidManifest.xml"
-            ));
-            linked::manifest_permissions(
-                &std::fs::read_to_string(&merged).map_err(|e| format!("{}: {e}", merged.display()))?,
-            )
+            linked::manifest_permissions(&merged_manifest(app, project, true, release)?)
         }
     };
+    check_queries(app, &merged_manifest(app, project, without_gradle.is_none(), release)?)?;
     // (every KompozR module the app's workspace could have, the app's left out)
     let left_out: Vec<AndroidModule> =
         linked::available_android_modules(root, manifest)?.into_iter().filter(|m| !ours.contains(&m.krate)).collect();
@@ -257,6 +255,50 @@ fn check_modules(
         "package: checked: the app's KompozR modules {ours:?}; its permissions {:?}",
         merged_permissions.iter().collect::<Vec<_>>()
     );
+    Ok(())
+}
+
+/// The merged manifest's text: Gradle's (its intermediates'), or the tool's own build's.
+fn merged_manifest(app: &App, project: &Path, gradle: bool, release: bool) -> Result<String, String> {
+    let merged = if gradle {
+        let (variant, task) = if release { ("release", "Release") } else { ("debug", "Debug") };
+        project.join(format!(
+            "app/build/intermediates/merged_manifest/{variant}/process{task}MainManifest/AndroidManifest.xml"
+        ))
+    } else {
+        app.target_dir.join("kompoz/android-build").join(&app.package).join("AndroidManifest.xml")
+    };
+    std::fs::read_to_string(&merged).map_err(|e| format!("{}: {e}", merged.display()))
+}
+
+/// The packages a manifest's `<queries>` name (`<package android:name="…">`), every `<queries>` of it.
+fn queried_packages(manifest: &str) -> Result<Vec<String>, String> {
+    let root = kompoz_api_index::xml::parse(manifest)?;
+    Ok(root
+        .elements_named("queries")
+        .flat_map(|q| q.elements_named("package"))
+        .filter_map(|p| p.attribute("android:name").map(String::from))
+        .collect())
+}
+
+/// `--check`: the merged manifest names each package the app's table does in `<queries>` (Android 11+'s package
+/// visibility: `open_app` finds no app it doesn't name).
+fn check_queries(app: &App, merged: &str) -> Result<(), String> {
+    let wanted = match &app.android_manifest {
+        Some(own) => queried_packages(own)?,
+        None => return Ok(()),
+    };
+    let found = queried_packages(merged)?;
+    let missing: Vec<&String> = wanted.iter().filter(|p| !found.contains(p)).collect();
+    if !missing.is_empty() {
+        return Err(format!(
+            "the merged manifest's <queries> lacks {missing:?}, which [package.metadata.kompoz.android.queries] names: \
+             an android/ project made before the key has no part for it (its settings.gradle.kts and \
+             app/build.gradle.kts: take the blocks `kompoz new --android` writes, or add <queries> to \
+             app/src/main/AndroidManifest.xml)"
+        ));
+    }
+    println!("package: checked: <queries> names {wanted:?}");
     Ok(())
 }
 
@@ -283,4 +325,47 @@ fn check(app: &App, apk: &Path, abis: &[String], ours: bool) -> Result<(), Strin
     }
     println!("package: checked: {} holds {abis:?}'s libraries, signed", apk.display());
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::android::manifest::{self, Library};
+    use kompoz_api_index::xml::parse;
+
+    /// The app's table's part as KompozR's manifest standard makes it (`App::android_manifest`).
+    fn own_part(packages: &str) -> Option<String> {
+        let table = kompoz_api_index::json::parse(&format!(r#"{{"android":{{"queries":{{"packages":{packages}}}}}}}"#))
+            .unwrap();
+        kompoz_api_index::manifest::App::read("raf", &table).unwrap().android_manifest()
+    }
+
+    #[test]
+    fn the_merged_manifest_has_the_tables_queries() {
+        let mut app = crate::package::desktop::tests::sample_app();
+        app.android_manifest = own_part(r#"["com.plyg.sergi","com.android.settings"]"#);
+        // The tool's build merges the part after the project's own manifest (which may have <queries> of its own).
+        let project = parse(
+            r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"><queries><package android:name="com.example.own" /></queries><application android:label="${kompozrLabel}" /></manifest>"#,
+        )
+        .unwrap();
+        let part = parse(app.android_manifest.as_deref().unwrap()).unwrap();
+        let merged = manifest::merge(
+            &project,
+            &[Library { package: app.id.clone(), manifest: part }],
+            &[("applicationId", "dev.kompozr.showcase"), ("kompozrLabel", "Raf")],
+        )
+        .unwrap();
+        let merged = manifest::to_xml(&merged);
+        assert_eq!(queried_packages(&merged).unwrap(), ["com.example.own", "com.plyg.sergi", "com.android.settings"]);
+        check_queries(&app, &merged).unwrap();
+        // A Gradle build whose settings predate the key: told what to do.
+        let e = check_queries(&app, &manifest::to_xml(&project)).unwrap_err();
+        assert!(
+            e.contains("lacks [\"com.plyg.sergi\", \"com.android.settings\"]") && e.contains("kompoz new --android")
+        );
+        // An app whose table names none: nothing to check.
+        app.android_manifest = None;
+        check_queries(&app, "<manifest/>").unwrap();
+    }
 }

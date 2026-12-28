@@ -645,6 +645,12 @@ mod tests {
         assert!(settings.contains("rootProject.name = \"my-app\"") && settings.contains(".orElse(\"my-app\")"));
         assert!(settings.contains("rootDir.resolve(\"../Cargo.toml\")") && settings.contains("kompozrModules"));
         assert!(!settings.contains("showcase"), "{settings}");
+        // (stage 20) The app's own manifest part its Cargo.toml says (`<queries>`), written by the settings and
+        // merged by the app's build.
+        assert!(
+            settings.contains("val kompozrQueries") && settings.contains("build/kompozr-manifest/AndroidManifest.xml")
+        );
+        assert!(app.contains("rootProject.file(\"build/kompozr-manifest/AndroidManifest.xml\")"));
         assert!(dir.join("android/app/src/main/kotlin/com/example/my_app/MainActivity.kt").is_file());
         assert!(dir.join("android/gradle/wrapper/gradle-wrapper.jar").is_file());
         let _ = std::fs::remove_dir_all(&dir);

@@ -575,6 +575,7 @@ mod tests {
             id: Some("com.example.my_app".into()),
             name: None,
             version: "0.1.0".into(),
+            android_manifest: None,
         };
         let o = Options::parse(&["web", "--manifest-path", "/a/my-app/Cargo.toml"]).unwrap();
         let web = web_app(&app, &o);

@@ -148,6 +148,14 @@ runs this tool.
   `verify-linux.sh`, two entries of the packages workflow's Linux matrix (`[only libmpv-no-hevc-vvc]`). The loaded
   check is built only on Linux, where it runs (the tool didn't build with warnings denied on Windows and macOS: its
   result's kind was never made there).
+- The other apps an Android app sees (Android 11+'s package visibility, what KompozR's `open_app` needs): an app's
+  `[package.metadata.kompoz.android.queries] packages = ["com.example.gallery"]` (the manifest standard's, read with
+  kompoz-api-index's `App::android_manifest`, pinned at KompozR s20-open-app e04b27fc) becomes its manifest's
+  `<queries>`, merged after the project's own manifests: by the build without Gradle (`kompoz package android`, `kompoz
+  dev android`), and by Gradle through the settings `kompoz new --android` writes
+  (build/kompozr-manifest/AndroidManifest.xml, as KompozR's showcase makes it; the showcase template follows KompozR's).
+  `kompoz package android --check` fails where the merged manifest lacks one of them (a project made before the key:
+  what to take from `kompoz new --android`'s files).
 - `kompoz-tool-core`: all of the above as a Rust API, for editor plugins and developer tools. Its `libraries`
   and `sha256` modules are now `kompoz-api-index`'s, re-exported (`libraries::Table::parse` takes the file's name
   and the mode; `libraries::TABLE` is `libraries::PATH`), and `android::bridges::Bridges` is a folder and KompozR's

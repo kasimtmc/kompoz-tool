@@ -205,6 +205,7 @@ mod tests {
             id: None,
             name: None,
             version: "0.1.0".into(),
+            android_manifest: None,
         };
         let o = parse(&["--manifest-path", "/a/my-app/Cargo.toml", "--bin", "my-app", "--release", "list"]).unwrap();
         let command = build_command(&app, &o);

@@ -151,10 +151,15 @@ val mediaManifest: File? = file("src/media-session/AndroidManifest.xml")
 // app does)
 val showcaseManifest: File? = file("src/showcase/AndroidManifest.xml").takeIf { rustCrate == "showcase" }
 
+// (stage 20) The app's own part of its manifest that its Cargo.toml says (`[package.metadata.kompoz.android]`: the
+// other apps it sees, `<queries>`), made by the settings for the crate built (none where it says nothing)
+val cargoManifest: File? = rootProject.file("build/kompozr-manifest/AndroidManifest.xml").takeIf { it.isFile }
+
 androidComponents {
     onVariants { variant ->
         mediaManifest?.let { variant.sources.manifests.addStaticManifestFile(it.path) }
         showcaseManifest?.let { variant.sources.manifests.addStaticManifestFile(it.path) }
+        cargoManifest?.let { variant.sources.manifests.addStaticManifestFile(it.path) }
         variant.sources.jniLibs?.addGeneratedSourceDirectory(cargoNdk, CargoNdk::output)
     }
 }

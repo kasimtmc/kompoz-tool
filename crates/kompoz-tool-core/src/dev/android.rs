@@ -41,6 +41,8 @@ pub(crate) struct AndroidApp {
     pub library: String,
     /// The Android (Gradle) project it is built from.
     pub project: PathBuf,
+    /// (stage 20) Its own part of its manifest that its Cargo.toml says (`<queries>`; none: nothing).
+    pub android_manifest: Option<String>,
 }
 
 impl AndroidApp {
@@ -70,6 +72,7 @@ impl AndroidApp {
             version: app.version.clone(),
             library: format!("lib{}.so", app.package.replace('-', "_")),
             project,
+            android_manifest: app.android_manifest.clone(),
         })
     }
 }
@@ -217,6 +220,7 @@ fn without_gradle(
         signer,
         signer_name: crate::android::sign::jar_signature_name(keystore::DEBUG_ALIAS),
         bundle: false,
+        cargo_manifest: app.android_manifest.clone(),
     };
     let output = gradle_free::build(&input)?;
     let apk = work.join(format!("{}-debug.apk", app.package));
@@ -406,6 +410,7 @@ mod tests {
             id: Some("com.example.my_app".into()),
             name: Some("My App".into()),
             version: "0.2.0".into(),
+            android_manifest: None,
         };
         let app = AndroidApp::of_crate(&app_crate).unwrap();
         assert_eq!(app.project, place.join("target/kompoz/android/my-app/android"));

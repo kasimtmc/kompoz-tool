@@ -90,6 +90,8 @@ pub(crate) struct App {
     pub mpv_codecs_left_out: Vec<String>,
     /// The packager of its deb and rpm (none: the developer).
     pub maintainer: Option<String>,
+    /// (stage 20) Its own part of its Android manifest that its table says (`<queries>`; none: nothing).
+    pub android_manifest: Option<String>,
 }
 
 /// What the desktop gives the program as it opens files with it: the desktop entry's Exec field code (nothing, the
@@ -117,6 +119,7 @@ impl App {
             id: Some(self.id.clone()),
             name: Some(self.name.clone()),
             version: self.version.clone(),
+            android_manifest: self.android_manifest.clone(),
         }
     }
 
@@ -262,6 +265,7 @@ fn from_metadata(p: &Json, target_dir: PathBuf, in_kompozr: bool, bin: Option<&s
         opens,
         mpv,
         mpv_codecs_left_out: kompoz.mpv_codecs_left_out.clone(),
+        android_manifest: kompoz.android_manifest(),
         maintainer: kompoz
             .maintainer
             .clone()

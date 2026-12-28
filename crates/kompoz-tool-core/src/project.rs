@@ -28,6 +28,9 @@ pub struct AppCrate {
     pub name: Option<String>,
     /// Its version.
     pub version: String,
+    /// (stage 20) The app's own part of its Android manifest that its table says (`android.queries.packages`:
+    /// `<queries>`), KompozR's manifest standard's (`App::android_manifest`); none where it says nothing.
+    pub android_manifest: Option<String>,
 }
 
 impl AppCrate {
@@ -129,6 +132,7 @@ fn of_metadata(metadata: &Json, package: Option<&str>, manifest: Option<PathBuf>
         dir: package_manifest.parent().map(Path::to_path_buf).unwrap_or_default(),
         workspace: text(metadata, "workspace_root")?,
         target_dir: text(metadata, "target_directory")?,
+        android_manifest: app.android_manifest(),
         id: app.id,
         name: app.name,
         version: p.get("version").as_str().unwrap_or_default().to_string(),

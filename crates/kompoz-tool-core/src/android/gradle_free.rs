@@ -55,6 +55,10 @@ pub struct Input {
     /// The JAR signature's files' name (a bundle's).
     pub signer_name: String,
     pub bundle: bool,
+    /// (stage 20) The app's own part of its manifest that its Cargo.toml says (KompozR's manifest standard's
+    /// `App::android_manifest`: `<queries>`), merged after the project's own manifests, as the app's Gradle build
+    /// merges the one its settings write (build/kompozr-manifest/AndroidManifest.xml).
+    pub cargo_manifest: Option<String>,
 }
 
 pub struct Output {
@@ -442,6 +446,10 @@ pub fn build(input: &Input) -> Result<Output, String> {
     let mut libraries = Vec::new();
     for own in own_manifests(&app, &input.krate, &input.modules) {
         libraries.push(manifest::Library { package: input.id.clone(), manifest: parse_manifest(&own)? });
+    }
+    if let Some(xml) = &input.cargo_manifest {
+        let manifest = kompoz_api_index::xml::parse(xml).map_err(|e| format!("the Cargo.toml's manifest part: {e}"))?;
+        libraries.push(manifest::Library { package: input.id.clone(), manifest });
     }
     for b in bundles.iter().rev() {
         let path = b.dir.join("AndroidManifest.xml");
