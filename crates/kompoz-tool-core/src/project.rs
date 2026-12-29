@@ -37,37 +37,24 @@ impl AppCrate {
     /// The app crate `package` (of the workspace `cwd` is in) or `manifest` (relative to `cwd`) names; `cwd`'s own
     /// Cargo.toml where neither does.
     pub fn find(package: Option<&str>, manifest: Option<&Path>, cwd: &Path) -> Result<AppCrate, String> {
-        let manifest = match (package, manifest) {
-            (_, Some(m)) => Some(cwd.join(m)),
-            (Some(_), None) => None,
-            // (the folder's own, a package's manifest: an app's; a workspace's of no package asks for `-p`)
-            (None, None) if cwd.join("Cargo.toml").is_file() => Some(cwd.join("Cargo.toml")),
-            (None, None) => {
-                return Err(format!(
-                    "{}: no Cargo.toml here: which app (-p <package> or --manifest-path <Cargo.toml>)?",
-                    cwd.display()
-                ));
-            }
-        };
-        let manifest = match manifest {
-            Some(m) => {
-                let m = if m.is_dir() { m.join("Cargo.toml") } else { m };
-                Some(canonical(&m)?)
-            }
-            None => None,
-        };
-        let mut command = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
-        command.current_dir(manifest.as_deref().and_then(Path::parent).unwrap_or(cwd));
-        command.args(["metadata", "--format-version", "1", "--no-deps", "--offline"]);
-        if let Some(m) = &manifest {
-            command.arg("--manifest-path").arg(m);
-        }
-        let output = command.output().map_err(|e| format!("cargo metadata: {e}"))?;
-        if !output.status.success() {
-            return Err(format!("cargo metadata: {}", String::from_utf8_lossy(&output.stderr).trim()));
-        }
-        let metadata = json::parse(&String::from_utf8_lossy(&output.stdout))?;
+        let (metadata, manifest) = metadata(package, manifest, cwd)?;
         of_metadata(&metadata, package, manifest)
+    }
+
+    /// [`AppCrate::find`], with its `[package.metadata.kompoz]` read by the manifest standard: a value it refuses
+    /// is an error here (the commands that trust what it says: `kompoz release`'s signing key).
+    pub fn find_with_table(
+        package: Option<&str>,
+        manifest: Option<&Path>,
+        cwd: &Path,
+    ) -> Result<(AppCrate, kompoz_api_index::manifest::App), String> {
+        let (metadata, manifest) = metadata(package, manifest, cwd)?;
+        let p = package_of(&metadata, package, &manifest)?;
+        let table = kompoz_api_index::manifest::App::read(
+            p.get("name").as_str().unwrap_or_default(),
+            p.get("metadata").get("kompoz"),
+        )?;
+        Ok((of_metadata(&metadata, package, manifest)?, table))
     }
 
     /// `cargo <subcommand> -p <package>`, run in its workspace (`--manifest-path` its manifest where it has one).
@@ -103,25 +90,66 @@ fn plain(path: PathBuf) -> PathBuf {
     }
 }
 
-/// The app crate of `cargo metadata`'s JSON: `package` by name, else the package of `manifest`.
-fn of_metadata(metadata: &Json, package: Option<&str>, manifest: Option<PathBuf>) -> Result<AppCrate, String> {
+/// `cargo metadata` (`--no-deps`) of the workspace `package` is in, or of `manifest`'s (relative to `cwd`; else
+/// `cwd`'s own Cargo.toml), and the manifest it was given (canonical).
+fn metadata(package: Option<&str>, manifest: Option<&Path>, cwd: &Path) -> Result<(Json, Option<PathBuf>), String> {
+    let manifest = match (package, manifest) {
+        (_, Some(m)) => Some(cwd.join(m)),
+        (Some(_), None) => None,
+        // (the folder's own, a package's manifest: an app's; a workspace's of no package asks for `-p`)
+        (None, None) if cwd.join("Cargo.toml").is_file() => Some(cwd.join("Cargo.toml")),
+        (None, None) => {
+            return Err(format!(
+                "{}: no Cargo.toml here: which app (-p <package> or --manifest-path <Cargo.toml>)?",
+                cwd.display()
+            ));
+        }
+    };
+    let manifest = match manifest {
+        Some(m) => {
+            let m = if m.is_dir() { m.join("Cargo.toml") } else { m };
+            Some(canonical(&m)?)
+        }
+        None => None,
+    };
+    let mut command = Command::new(std::env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+    command.current_dir(manifest.as_deref().and_then(Path::parent).unwrap_or(cwd));
+    command.args(["metadata", "--format-version", "1", "--no-deps", "--offline"]);
+    if let Some(m) = &manifest {
+        command.arg("--manifest-path").arg(m);
+    }
+    let output = command.output().map_err(|e| format!("cargo metadata: {e}"))?;
+    if !output.status.success() {
+        return Err(format!("cargo metadata: {}", String::from_utf8_lossy(&output.stderr).trim()));
+    }
+    let metadata = json::parse(&String::from_utf8_lossy(&output.stdout))?;
+    Ok((metadata, manifest))
+}
+
+/// The package of `cargo metadata`'s JSON: `package` by name, else the package of `manifest`.
+fn package_of<'a>(metadata: &'a Json, package: Option<&str>, manifest: &Option<PathBuf>) -> Result<&'a Json, String> {
     let same = |p: &Json, m: &Path| {
         p.get("manifest_path")
             .as_str()
             .map(Path::new)
             .is_some_and(|pm| pm == m || canonical(pm).ok().as_deref() == Some(m))
     };
-    let found = metadata.get("packages").as_array().iter().find(|p| match (package, &manifest) {
+    let found = metadata.get("packages").as_array().iter().find(|p| match (package, manifest) {
         (Some(name), _) => p.get("name").as_str() == Some(name),
         (None, Some(m)) => same(p, m),
         (None, None) => false,
     });
-    let p = found.ok_or_else(|| match (package, &manifest) {
+    found.ok_or_else(|| match (package, manifest) {
         (Some(name), None) => format!("{name}: no such package in this workspace (--manifest-path for another)"),
         (Some(name), Some(m)) => format!("{name}: no such package in {}'s workspace", m.display()),
         (None, Some(m)) => format!("{}: no package there (a workspace's manifest: say which with -p)", m.display()),
         (None, None) => "which package?".to_string(),
-    })?;
+    })
+}
+
+/// The app crate of `cargo metadata`'s JSON: `package` by name, else the package of `manifest`.
+fn of_metadata(metadata: &Json, package: Option<&str>, manifest: Option<PathBuf>) -> Result<AppCrate, String> {
+    let p = package_of(metadata, package, &manifest)?;
     let text = |j: &Json, key: &str| j.get(key).as_str().map(PathBuf::from).ok_or(format!("cargo metadata: no {key}"));
     let package_manifest = text(p, "manifest_path")?;
     // (the app's table by the manifest standard's keys; a value it refuses is the packaging's error to say, not here)

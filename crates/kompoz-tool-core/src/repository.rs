@@ -493,108 +493,16 @@ fn fetch_checked(repository: &Repository, archive: &Archive, cache: &Path) -> Re
     Ok(bytes)
 }
 
-/// A gzipped tar unpacked into `into`: files, folders and symbolic links (ustar's fields, GNU's long names, pax's
-/// paths), a path leaving `into` (absolute, or with `..`) an error.
-pub fn unpack_tar_gz(bytes: &[u8], into: &Path) -> Result<(), String> {
-    let tar = gunzip(bytes)?;
-    std::fs::create_dir_all(into).map_err(|e| format!("{}: {e}", into.display()))?;
-    let mut at = 0;
-    let mut long_name: Option<String> = None;
-    while at + 512 <= tar.len() {
-        let h = &tar[at..at + 512];
-        if h.iter().all(|&b| b == 0) {
-            break;
-        }
-        let field = |r: std::ops::Range<usize>| {
-            let f = &h[r];
-            String::from_utf8_lossy(&f[..f.iter().position(|&b| b == 0).unwrap_or(f.len())]).into_owned()
-        };
-        let octal = |r: std::ops::Range<usize>| u64::from_str_radix(field(r).trim(), 8).unwrap_or(0);
-        let size = octal(124..136) as usize;
-        let flag = h[156];
-        let data_start = at + 512;
-        let data = tar.get(data_start..data_start + size).ok_or("a tar archive cut short")?;
-        at = data_start + size.div_ceil(512) * 512;
-        let mut name = match long_name.take() {
-            Some(n) => n,
-            None => {
-                let prefix = field(345..500);
-                let name = field(0..100);
-                if prefix.is_empty() { name } else { format!("{prefix}/{name}") }
-            }
-        };
-        match flag {
-            b'L' => {
-                long_name = Some(String::from_utf8_lossy(data).trim_end_matches('\0').to_string());
-                continue;
-            }
-            b'x' => {
-                // (pax: a `path=` record names the next entry)
-                let text = String::from_utf8_lossy(data);
-                long_name = text.lines().find_map(|l| l.split_once(" path=").map(|(_, p)| p.to_string()));
-                continue;
-            }
-            b'g' => continue,
-            _ => {}
-        }
-        name = name.trim_start_matches("./").to_string();
-        if name.is_empty() {
-            continue;
-        }
-        let relative = Path::new(&name);
-        if relative.is_absolute() || relative.components().any(|c| !matches!(c, std::path::Component::Normal(_))) {
-            return Err(format!("{name}: a path leaving the archive's folder"));
-        }
-        let path = into.join(relative);
-        match flag {
-            b'5' => std::fs::create_dir_all(&path).map_err(|e| format!("{}: {e}", path.display()))?,
-            b'2' => {
-                let target = field(157..257);
-                if Path::new(&target).is_absolute() {
-                    return Err(format!("{name} → {target}: a link leaving the archive's folder"));
-                }
-                if let Some(parent) = path.parent() {
-                    std::fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
-                }
-                let _ = std::fs::remove_file(&path);
-                crate::package::symlink(&target, &path)?;
-            }
-            b'0' | 0 => {
-                let mode = octal(100..108) as u32;
-                crate::package::write_file(&path, data, if mode == 0 { 0o644 } else { mode & 0o777 })?;
-            }
-            other => return Err(format!("{name}: a tar entry of a kind this doesn't unpack ({})", other as char)),
-        }
-    }
-    Ok(())
-}
+/// The most a package's archive unpacks to (a guard: its bytes are the index's, by their SHA-256, already).
+const UNPACKED_LIMIT: u64 = 16 << 30;
 
-/// A gzip member's data (RFC 1952).
-fn gunzip(bytes: &[u8]) -> Result<Vec<u8>, String> {
-    if bytes.len() < 18 || bytes[..3] != [0x1f, 0x8b, 8] {
-        return Err("not a gzip file".into());
-    }
-    let flags = bytes[3];
-    let mut at = 10;
-    if flags & 4 != 0 {
-        let extra = u16::from_le_bytes([bytes[at], bytes[at + 1]]) as usize;
-        at += 2 + extra;
-    }
-    for flag in [8, 16] {
-        if flags & flag != 0 {
-            at += bytes[at..].iter().position(|&b| b == 0).ok_or("gzip: a name without its end")? + 1;
-        }
-    }
-    if flags & 2 != 0 {
-        at += 2;
-    }
-    let body = bytes.get(at..bytes.len() - 8).ok_or("gzip: cut short")?;
-    let data = miniz_oxide::inflate::decompress_to_vec(body).map_err(|e| format!("gzip: {e:?}"))?;
-    let size = u32::from_le_bytes(bytes[bytes.len() - 4..].try_into().unwrap_or_default());
-    if size != data.len() as u32 {
-        return Err("gzip: its size isn't its data's".into());
-    }
-    Ok(data)
+/// A gzipped tar unpacked into `into` (made; new or empty) by kompoz-archive: files, folders and symbolic links
+/// (ustar's fields, GNU's long names, pax's paths), everything kept under `into` — a path leaving it (absolute, with
+/// `..`), a link whose target leads out of it, a device file: an error, nothing written outside.
+pub fn unpack_tar_gz(bytes: &[u8], into: &Path) -> Result<(), String> {
+    let limit = usize::try_from(UNPACKED_LIMIT).unwrap_or(usize::MAX);
+    let tar = kompoz_archive::tar::TarReader::from_gzip(bytes, limit)?;
+    Ok(tar.extract(into)?)
 }
 
 /// A package's folder made into its archive (for a repository's maintainer, and the tests): `kompoz-package.json`
@@ -616,7 +524,7 @@ pub fn archive_package(dir: &Path, p: &Package, target: &str, out: &Path) -> Res
     std::fs::write(dir.join(PACKAGE_FILE), said).map_err(|e| format!("{}: {e}", dir.display()))?;
     let file = format!("{}-{}-{}-{target}.tar.gz", p.name, p.version, p.revision);
     std::fs::create_dir_all(out).map_err(|e| format!("{}: {e}", out.display()))?;
-    crate::package::archive::write_tar_gz(dir, "", &out.join(&file))?;
+    kompoz_archive::write::write_tar_gz(dir, "", &out.join(&file))?;
     let bytes = std::fs::read(out.join(&file)).map_err(|e| format!("{file}: {e}"))?;
     Ok(Archive { target: target.into(), file, size: bytes.len() as u64, sha256: crate::package::sha256_hex(&bytes) })
 }
@@ -894,16 +802,49 @@ mod tests {
         assert!(cyclic.with_dependencies(&["a".into()]).unwrap_err().contains("each other"));
     }
 
+    /// A raw ustar entry (kompoz-archive's writer refuses to write the paths these tests need).
+    fn tar_entry(name: &str, flag: u8, link: &str, data: &[u8]) -> Vec<u8> {
+        let mut h = [0u8; 512];
+        h[..name.len()].copy_from_slice(name.as_bytes());
+        h[100..107].copy_from_slice(if flag == b'5' { b"0000755" } else { b"0000644" });
+        h[108..115].copy_from_slice(b"0000000");
+        h[116..123].copy_from_slice(b"0000000");
+        h[124..135].copy_from_slice(format!("{:011o}", data.len()).as_bytes());
+        h[136..147].copy_from_slice(b"00000000000");
+        h[156] = flag;
+        h[157..157 + link.len()].copy_from_slice(link.as_bytes());
+        h[257..263].copy_from_slice(b"ustar\0");
+        h[263..265].copy_from_slice(b"00");
+        h[148..156].copy_from_slice(b"        ");
+        let sum: u32 = h.iter().map(|&b| u32::from(b)).sum();
+        h[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+        let mut out = h.to_vec();
+        out.extend_from_slice(data);
+        out.resize(out.len().div_ceil(512) * 512, 0);
+        out
+    }
+
     #[test]
     fn a_path_leaving_the_folder_is_refused() {
         let root = temp("evil");
-        let entries = vec![crate::package::archive::Entry {
-            path: "../evil".into(),
-            kind: crate::package::archive::Kind::Bytes { mode: 0o644, data: b"x".to_vec() },
-        }];
-        let bytes = crate::package::archive::gzip(&crate::package::archive::tar(&entries).unwrap());
-        assert!(unpack_tar_gz(&bytes, &root.join("into")).unwrap_err().contains("leaving"));
+        let refused = |entries: &[Vec<u8>]| {
+            let mut tar = entries.concat();
+            tar.resize(tar.len() + 1024, 0);
+            let into = root.join("into");
+            let _ = std::fs::remove_dir_all(&into);
+            unpack_tar_gz(&kompoz_archive::write::gzip(&tar), &into).unwrap_err()
+        };
+        assert!(refused(&[tar_entry("../evil", b'0', "", b"x")]).contains("\"../evil\""));
         assert!(!root.join("evil").exists());
+        // (a link out of the folder, then a file written through it)
+        let e = refused(&[tar_entry("out", b'2', "../..", b""), tar_entry("out/evil", b'0', "", b"x")]);
+        assert!(e.contains("out"), "{e}");
+        assert!(refused(&[tar_entry("abs", b'2', "/etc", b"")]).contains("abs"));
+        // A good one unpacks.
+        let mut tar = [tar_entry("lib/", b'5', "", b""), tar_entry("lib/a", b'0', "", b"hi")].concat();
+        tar.resize(tar.len() + 1024, 0);
+        unpack_tar_gz(&kompoz_archive::write::gzip(&tar), &root.join("good")).unwrap();
+        assert_eq!(std::fs::read(root.join("good/lib/a")).unwrap(), b"hi");
         let _ = std::fs::remove_dir_all(&root);
     }
 

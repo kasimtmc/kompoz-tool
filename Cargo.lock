@@ -33,10 +33,25 @@ dependencies = [
 [[package]]
 name = "kompoz-api-index"
 version = "0.5.0"
-source = "git+https://github.com/kasimtmc/KompozR?rev=2c2876200937798ae288094bde3d2f967230e605#2c2876200937798ae288094bde3d2f967230e605"
+source = "git+https://github.com/kasimtmc/KompozR?rev=6a7c31b268757907127ff32e64dbee7d215a9d82#6a7c31b268757907127ff32e64dbee7d215a9d82"
+dependencies = [
+ "kompoz-archive",
+ "kompoz-crypto",
+ "miniz_oxide",
+]
+
+[[package]]
+name = "kompoz-archive"
+version = "0.5.0"
+source = "git+https://github.com/kasimtmc/KompozR?rev=6a7c31b268757907127ff32e64dbee7d215a9d82#6a7c31b268757907127ff32e64dbee7d215a9d82"
 dependencies = [
  "miniz_oxide",
 ]
+
+[[package]]
+name = "kompoz-crypto"
+version = "0.5.0"
+source = "git+https://github.com/kasimtmc/KompozR?rev=6a7c31b268757907127ff32e64dbee7d215a9d82#6a7c31b268757907127ff32e64dbee7d215a9d82"
 
 [[package]]
 name = "kompoz-tool"
@@ -50,6 +65,8 @@ name = "kompoz-tool-core"
 version = "0.1.0"
 dependencies = [
  "kompoz-api-index",
+ "kompoz-archive",
+ "kompoz-crypto",
  "libc",
  "miniz_oxide",
  "toml_edit",

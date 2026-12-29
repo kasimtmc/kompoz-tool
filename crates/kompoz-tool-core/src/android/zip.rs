@@ -121,7 +121,7 @@ mod tests {
         let zip = write(&entries).unwrap();
         let dir = std::env::temp_dir().join(format!("kompoz-zip-{}.zip", std::process::id()));
         std::fs::write(&dir, &zip).unwrap();
-        let jar = kompoz_api_index::jar::Jar::open(&dir).unwrap();
+        let jar = kompoz_archive::zip::ZipReader::open(&dir).unwrap();
         for e in &entries {
             assert_eq!(jar.bytes(&e.name).unwrap(), e.data);
         }

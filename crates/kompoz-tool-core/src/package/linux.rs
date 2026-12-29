@@ -12,7 +12,10 @@
 //! ```
 //!
 //! - `<package>-<version>-linux-<arch>.tar.gz`: that layout in a folder of that name with a README.txt (copied into
-//!   ~/.local or /usr/local it is installed: the program on PATH, the menu entry, the icon).
+//!   ~/.local or /usr/local it is installed: the program on PATH, the menu entry, the icon), and
+//!   `lib/<package>/kompoz-installed-files.txt`: every file and link it installs, one path a line relative to the
+//!   prefix, sorted, the list itself among them — what the app's updater replaces, and removes of an older version
+//!   that the newer doesn't have (and what a user removes it by).
 //! - `<package>-<version>-linux-<arch>.AppImage`: an AppDir of it (usr/ the layout; AppRun, the entry and the icon at
 //!   its top) made into one file by appimagetool, with the AppImage type 2 runtime. Both are downloaded once into
 //!   ~/.cache/kompoz/appimage, pinned (appimagetool 1.9.1, the runtime of 2025-11-08: their releases' SHA-256
@@ -20,7 +23,9 @@
 //!   (`APPIMAGE_EXTRACT_AND_RUN`): no FUSE needed to build (CI's containers have none).
 //!   An app whose manifest has `[package.metadata.kompoz.linux] appimage_update` (the AppImage specification's
 //!   update information: `gh-releases-zsync|<owner>|<repo>|latest|<file>.zsync`, `zsync|<URL>`,
-//!   `pling-v1-zsync|<id>|<file>.zsync`) gets it embedded (appimagetool's `--updateinformation`: the runtime's
+//!   `pling-v1-zsync|<id>|<file>.zsync`), or whose `[package.metadata.kompoz.updates] github` names the releases it
+//!   updates itself from (then derived: `gh-releases-zsync|<owner>|<repo>|latest|<package>-*-linux-<arch>.AppImage.
+//!   zsync`, `latest-all` with `prereleases = true`), gets it embedded (appimagetool's `--updateinformation`: the runtime's
 //!   `.upd_info` section) and `<package>-<version>-linux-<arch>.AppImage.zsync` beside the AppImage (made by the
 //!   zsyncmake appimagetool ships, run in --out), so AppImageUpdate and the launchers update it from the release
 //!   with only the blocks that changed. A pattern naming another AppImage's `.zsync` (another arch's, another
@@ -72,8 +77,9 @@ use super::app::{App, Opens};
 use super::desktop::{desktop_entry, metainfo, xml_escaped};
 use super::libraries::{self, LIBMPV, MPV_FOLDER};
 use super::system::{self, Needs};
-use super::{Flatpak, Made, Options, archive, copy, copy_tree, licenses, on_path, run_checked, symlink, write_file};
+use super::{Flatpak, Made, Options, copy, copy_tree, licenses, on_path, run_checked, symlink, write_file};
 use crate::prebuilt::{self, Layout};
+use kompoz_archive::write as archive;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -110,7 +116,7 @@ pub(crate) fn lay_out(root: &Path, app: &App, program: &Path, target: &str, dir:
     )?;
     write_file(&share.join("metainfo").join(format!("{}.metainfo.xml", app.id)), metainfo(app).as_bytes(), 0o644)?;
     // (gzipped as the distributions' are: no name, no time)
-    let man = super::archive::gzip_at(man_page(app).as_bytes(), 0);
+    let man = archive::gzip_at(man_page(app).as_bytes(), 0);
     write_file(&share.join("man/man1").join(format!("{}.1.gz", app.bin)), &man, 0o644)?;
     if let Some(message) = &app.authentication {
         let file = share.join("polkit-1/actions").join(format!("{}.policy", polkit_id(&app.id)));
@@ -240,9 +246,8 @@ fn readme(app: &App, top: &str, mpv: bool, shipped: &[Layout]) -> String {
          \x20   cp -r bin lib share ~/.local/\n\
          or for everyone:\n\
          \x20   sudo cp -r bin lib share /usr/local/\n\
-         Remove it by deleting what was copied: bin/{bin}, lib/{package}/, share/applications/{id}.desktop,\n\
-         share/metainfo/{id}.metainfo.xml, share/icons/hicolor/*/apps/{id}.png, share/man/man1/{bin}.1.gz,\n\
-         share/licenses/{package}/.\n\n{polkit}\
+         Remove it by deleting what was copied: every path lib/{package}/{list} lists, relative to\n\
+         where it went (~/.local, /usr/local), then the folders lib/{package}/ and share/licenses/{package}/.\n\n{polkit}\
          It draws with Vulkan: the computer's driver (Mesa's on most; its lavapipe draws on the CPU where there is\n\
          no GPU). It needs glibc, the Vulkan loader (libvulkan.so.1), and for its windows Wayland's or X11's client\n\
          libraries and libxkbcommon, which desktops have.\n\n{mpv}\
@@ -252,7 +257,30 @@ fn readme(app: &App, top: &str, mpv: bool, shipped: &[Layout]) -> String {
         id = app.id,
         bin = app.bin,
         package = app.package,
+        list = INSTALLED_FILES,
     )
+}
+
+/// The .tar.gz's list of what it installs, in `lib/<package>/`.
+pub(crate) const INSTALLED_FILES: &str = "kompoz-installed-files.txt";
+
+/// The list of what the layout at `prefix` installs: every file and symbolic link under it (not its folders, not
+/// the archive's README.txt), `/`-separated and relative to it, the list itself (`lib/<package>/`
+/// [`INSTALLED_FILES`]) among them, sorted, one a line. The app's updater replaces a tar install by it, removing
+/// the paths an older version's list has that the newer one lacks.
+fn installed_files(prefix: &Path, package: &str) -> Result<String, String> {
+    let own = format!("lib/{package}/{INSTALLED_FILES}");
+    let mut paths: Vec<String> = archive::entries_of(prefix, "")?
+        .into_iter()
+        .filter(|e| e.kind != archive::Kind::Dir && e.path != "README.txt" && e.path != own)
+        .map(|e| e.path)
+        .collect();
+    paths.push(own);
+    paths.sort();
+    if let Some(bad) = paths.iter().find(|p| p.contains('\n')) {
+        return Err(format!("{bad:?}: a path with a line break can't be listed in {INSTALLED_FILES}"));
+    }
+    Ok(paths.iter().map(|p| format!("{p}\n")).collect())
 }
 
 /// The host's (or `--target`'s) triple and architecture.
@@ -274,9 +302,11 @@ pub(crate) fn run(root: &Path, app: &App, o: &Options, out: &Path) -> Result<Vec
     }
     let (target, arch) = target_of(o)?;
     let top = format!("{}-{}-linux-{arch}", app.package, app.version);
-    // (the AppImage's update information finds this AppImage's .zsync: said before anything is built)
+    // (the AppImage's update information, the manifest's or derived from `updates.github`, finds this AppImage's
+    // .zsync: said before anything is built)
+    let update_information = app.appimage_update(&arch);
     if o.appimage
-        && let Some(info) = &app.appimage_update
+        && let Some(info) = &update_information
     {
         let pattern = format!("{}-*-linux-{arch}.AppImage.zsync", app.package);
         finds_zsync(info, &format!("{top}.AppImage.zsync"), &pattern)?;
@@ -366,6 +396,8 @@ pub(crate) fn run(root: &Path, app: &App, o: &Options, out: &Path) -> Result<Vec
     let layout: Vec<Layout> = shipped.iter().map(|(n, d)| Layout::of(n, d)).collect();
     let tar_dir = staging.join("tar");
     copy_tree_links(&shipped_tree, &tar_dir)?;
+    let list = installed_files(&tar_dir, &app.package)?;
+    write_file(&tar_dir.join("lib").join(&app.package).join(INSTALLED_FILES), list.as_bytes(), 0o644)?;
     write_file(&tar_dir.join("README.txt"), readme(app, &top, needs.mpv, &layout).as_bytes(), 0o644)?;
     let tar_gz = out.join(format!("{top}.tar.gz"));
     archive::write_tar_gz(&tar_dir, &top, &tar_gz)?;
@@ -375,8 +407,9 @@ pub(crate) fn run(root: &Path, app: &App, o: &Options, out: &Path) -> Result<Vec
     let mut appimage = None;
     if o.appimage {
         let path = out.join(format!("{top}.AppImage"));
-        let zsync =
-            make_appimage(app, &shipped_tree, libmpv.as_deref(), &layout, &staging.join("AppDir"), &arch, &path)?;
+        let appdir = staging.join("AppDir");
+        let information = update_information.as_deref();
+        let zsync = make_appimage(app, &shipped_tree, libmpv.as_deref(), &layout, information, &appdir, &arch, &path)?;
         made.push(path.clone());
         made.extend(zsync.clone());
         appimage = Some((path, zsync));
@@ -449,6 +482,14 @@ pub(crate) fn run(root: &Path, app: &App, o: &Options, out: &Path) -> Result<Vec
         let _ = std::fs::remove_dir_all(&unpacked);
         std::fs::create_dir_all(&unpacked).map_err(|e| format!("{}: {e}", unpacked.display()))?;
         run_checked(Command::new("tar").arg("-xzf").arg(&tar_gz).arg("-C").arg(&unpacked))?;
+        // (its list what the system's tar unpacked)
+        let prefix = unpacked.join(&top);
+        let list = prefix.join("lib").join(&app.package).join(INSTALLED_FILES);
+        let listed = std::fs::read_to_string(&list).map_err(|e| format!("{}: {e}", list.display()))?;
+        if listed != installed_files(&prefix, &app.package)? {
+            return Err(format!("{}: not what the archive unpacks", list.display()));
+        }
+        println!("package: {INSTALLED_FILES}: the {} paths the archive installs", listed.lines().count());
         super::run_headless(&unpacked.join(&top).join("bin").join(&app.bin), &[], &checks.join("tar-run"))?;
         if let Some((appimage, zsync)) = &appimage {
             if let Some(zsync) = zsync {
@@ -731,7 +772,7 @@ fn elf_section(path: &Path, name: &str) -> Result<Option<Vec<u8>>, String> {
 }
 
 /// The update information the AppImage at `path` carries (its `.upd_info` section up to its NUL; empty: none).
-fn update_information(path: &Path) -> Result<String, String> {
+fn embedded_update_information(path: &Path) -> Result<String, String> {
     let section = elf_section(path, ".upd_info")?
         .ok_or_else(|| format!("{}: no .upd_info section (not a type 2 AppImage)", path.display()))?;
     let text = section.split(|b| *b == 0).next().unwrap_or_default();
@@ -772,11 +813,13 @@ fn check_zsync(appimage: &Path, zsync: &Path, sha1: bool) -> Result<(), String> 
 
 /// The AppDir of the layout at `dir` (with libmpv where the app plays with it), made into `out` by appimagetool;
 /// with the app's update information, `out`'s `.zsync` beside it (returned).
+#[allow(clippy::too_many_arguments)]
 fn make_appimage(
     app: &App,
     tree: &Path,
     libmpv: Option<&Path>,
     shipped: &[Layout],
+    update_information: Option<&str>,
     dir: &Path,
     arch: &str,
     out: &Path,
@@ -853,19 +896,19 @@ fn make_appimage(
         .arg(&runtime);
     // (appimagetool embeds it and runs zsyncmake, which its AppImage ships and puts on its PATH, in its current
     // folder: `<AppImage>.zsync` there, its URL the AppImage's name, beside it)
-    if let Some(info) = &app.appimage_update {
+    if let Some(info) = update_information {
         command.arg("--updateinformation").arg(info);
     }
     run_checked(command.arg(&dir).arg(&out))?;
-    let embedded = update_information(&out)?;
-    let wanted = app.appimage_update.as_deref().unwrap_or_default();
+    let embedded = embedded_update_information(&out)?;
+    let wanted = update_information.unwrap_or_default();
     if embedded != wanted {
         return Err(format!(
             "{}: its update information (.upd_info) is {embedded:?}, not the manifest's {wanted:?}",
             out.display()
         ));
     }
-    let Some(info) = &app.appimage_update else { return Ok(None) };
+    let Some(info) = update_information else { return Ok(None) };
     if std::fs::metadata(&zsync).map(|m| m.len()).unwrap_or(0) == 0 {
         return Err(format!(
             "{}: appimagetool made no .zsync of the AppImage (its zsyncmake), which its update information \
@@ -1161,6 +1204,39 @@ mod tests {
     use super::*;
     use crate::package::desktop::tests::sample_app;
 
+    /// The tar's list: its files and links (not folders, not its README), relative to the prefix, the list itself
+    /// among them; an earlier list in the tree isn't listed twice.
+    #[test]
+    fn the_tar_lists_what_it_installs() {
+        let place = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/tmp")
+            .join(format!("kompoz-installed-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&place);
+        write_file(&place.join("lib/showcase/showcase"), b"program", 0o755).unwrap();
+        write_file(&place.join("lib/showcase/data/a.txt"), b"a", 0o644).unwrap();
+        write_file(&place.join("share/applications/dev.kompozr.showcase.desktop"), b"", 0o644).unwrap();
+        write_file(&place.join("README.txt"), b"readme", 0o644).unwrap();
+        std::fs::create_dir_all(place.join("share/empty")).unwrap();
+        let listed = [
+            "bin/showcase",
+            "lib/showcase/data/a.txt",
+            "lib/showcase/kompoz-installed-files.txt",
+            "lib/showcase/showcase",
+            "share/applications/dev.kompozr.showcase.desktop",
+        ];
+        let want: String = listed.iter().map(|p| format!("{p}\n")).collect();
+        #[cfg(unix)]
+        {
+            symlink("../lib/showcase/showcase", &place.join("bin/showcase")).unwrap();
+            assert_eq!(installed_files(&place, "showcase").unwrap(), want);
+            write_file(&place.join("lib/showcase").join(INSTALLED_FILES), want.as_bytes(), 0o644).unwrap();
+            assert_eq!(installed_files(&place, "showcase").unwrap(), want);
+        }
+        #[cfg(not(unix))]
+        assert_eq!(installed_files(&place, "showcase").unwrap(), want.replacen("bin/showcase\n", "", 1));
+        let _ = std::fs::remove_dir_all(&place);
+    }
+
     #[test]
     fn the_manifest_installs_the_layout() {
         let text = flatpak_manifest(&sample_app(), "/w/tree", &[]);
@@ -1341,14 +1417,14 @@ mod tests {
         let mut bytes = elf_with(&[(".text", b"runtime"), (".upd_info", &section), (".digest_md5", &[0; 16])]);
         bytes.extend(b"the image after the runtime");
         std::fs::write(&appimage, &bytes).unwrap();
-        assert_eq!(update_information(&appimage).unwrap().as_bytes(), info);
+        assert_eq!(embedded_update_information(&appimage).unwrap().as_bytes(), info);
         assert_eq!(elf_section(&appimage, ".sha256_sig").unwrap(), None);
         std::fs::write(appimage.with_extension("none"), elf_with(&[(".upd_info", &[0; 1024])])).unwrap();
-        assert_eq!(update_information(&appimage.with_extension("none")).unwrap(), "");
+        assert_eq!(embedded_update_information(&appimage.with_extension("none")).unwrap(), "");
         std::fs::write(dir.join("text"), "not an AppImage").unwrap();
-        assert!(update_information(&dir.join("text")).is_err());
+        assert!(embedded_update_information(&dir.join("text")).is_err());
         std::fs::write(dir.join("other"), elf_with(&[(".text", b"x")])).unwrap();
-        assert!(update_information(&dir.join("other")).unwrap_err().contains("no .upd_info section"));
+        assert!(embedded_update_information(&dir.join("other")).unwrap_err().contains("no .upd_info section"));
 
         // Its .zsync: zsyncmake's header, then the checksums.
         let sha1: String = crate::android::crypto::sha1(&bytes).iter().map(|b| format!("{b:02x}")).collect();
@@ -1407,12 +1483,12 @@ mod tests {
         write_file(&tree.join("lib/showcase/showcase"), b"#!/bin/sh\necho showcase\n", 0o755).unwrap();
         write_file(&tree.join("share/metainfo/dev.kompozr.showcase.metainfo.xml"), b"<component/>", 0o644).unwrap();
         let info = format!("gh-releases-zsync|kasimtmc|KompozR|latest|showcase-*-linux-{host}.AppImage.zsync");
-        app.appimage_update = Some(info.clone());
         let out = place.join("out/showcase-0.1.0-linux-x86_64.AppImage".replace("x86_64", host));
         std::fs::create_dir_all(out.parent().unwrap()).unwrap();
-        let zsync = make_appimage(&app, &tree, None, &[], &place.join("AppDir"), host, &out).unwrap().unwrap();
+        let appdir = place.join("AppDir");
+        let zsync = make_appimage(&app, &tree, None, &[], Some(info.as_str()), &appdir, host, &out).unwrap().unwrap();
         assert_eq!(zsync, out.with_extension("AppImage.zsync"));
-        assert_eq!(update_information(&out).unwrap(), info);
+        assert_eq!(embedded_update_information(&out).unwrap(), info);
         check_zsync(&out, &zsync, true).unwrap();
         // (its URL the AppImage's name: beside it in the release)
         let bytes = std::fs::read(&zsync).unwrap();
@@ -1420,9 +1496,8 @@ mod tests {
         let name = out.file_name().unwrap().to_string_lossy();
         assert!(header.lines().any(|l| l == format!("URL: {name}")), "{header}");
         // Without it: none embedded, and an earlier build's .zsync isn't left beside the AppImage.
-        app.appimage_update = None;
-        assert_eq!(make_appimage(&app, &tree, None, &[], &place.join("AppDir"), host, &out), Ok(None));
-        assert_eq!(update_information(&out).unwrap(), "");
+        assert_eq!(make_appimage(&app, &tree, None, &[], None, &appdir, host, &out), Ok(None));
+        assert_eq!(embedded_update_information(&out).unwrap(), "");
         assert!(!zsync.exists());
         let _ = std::fs::remove_dir_all(&place);
     }

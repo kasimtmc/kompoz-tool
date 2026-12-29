@@ -7,8 +7,9 @@
 //! windows_dist.rs) as `<package>-<version>-windows-<arch>.zip`, the folder at its top. Windows unpacks zips itself
 //! (Explorer's "Extract all"), so nothing has to be installed to open it; the program runs from where it lands.
 
+use super::Options;
 use super::app::App;
-use super::{Options, archive};
+use kompoz_archive::write as archive;
 use std::path::{Path, PathBuf};
 
 pub(crate) fn run(root: &Path, app: &App, o: &Options, out: &Path) -> Result<Vec<PathBuf>, String> {

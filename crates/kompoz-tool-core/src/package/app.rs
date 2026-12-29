@@ -29,8 +29,16 @@
 //!
 //! [package.metadata.kompoz.linux]
 //! # the AppImage's update information (the AppImage specification's: gh-releases-zsync, zsync, pling-v1-zsync):
-//! # embedded in it, its .zsync written beside it, so AppImageUpdate updates it from the release (linux.rs)
+//! # embedded in it, its .zsync written beside it, so AppImageUpdate updates it from the release (linux.rs);
+//! # default: derived from updates.github (below), else none
 //! appimage_update = "gh-releases-zsync|someone|my-app|latest|my-app-*-linux-x86_64.AppImage.zsync"
+//!
+//! [package.metadata.kompoz.updates]
+//! github = "someone/my-app"          # the releases the app updates itself from (the updater library); the
+//!                                    # AppImage's update information derived from it: that repository's releases'
+//!                                    # .zsync of the same arch (`latest-all` with prereleases = true)
+//! public_key = "RWQ…"                # signify's public key: SHA256SUMS signed by its secret half (release.rs:
+//!                                    # KOMPOZ_SIGNING_KEY), which the app's updater requires
 //! ```
 //!
 //! The same table is what `kompoz new` writes, so a new app packages as KompozR's showcase does. The running app
@@ -97,8 +105,10 @@ pub(crate) struct App {
     pub maintainer: Option<String>,
     /// (stage 20) Its own part of its Android manifest that its table says (`<queries>`; none: nothing).
     pub android_manifest: Option<String>,
-    /// (stage 20) The AppImage's update information (`linux.appimage_update`; none: it has none, no `.zsync`).
-    pub appimage_update: Option<String>,
+    /// (stage 20) Its table as KompozR's manifest standard reads it: what the packages are made of besides the
+    /// fields above — the AppImage's update information ([`App::appimage_update`]), the releases it updates itself
+    /// from and their signing key (`updates`: SHA256SUMS and its signature, release.rs).
+    pub kompoz: manifest::App,
 }
 
 /// What the desktop gives the program as it opens files with it: the desktop entry's Exec field code (nothing, the
@@ -128,6 +138,18 @@ impl App {
             version: self.version.clone(),
             android_manifest: self.android_manifest.clone(),
         }
+    }
+
+    /// (stage 20) The AppImage's update information for `arch` (`x86_64`, `aarch64`): `linux.appimage_update`
+    /// where given, else derived from `updates.github` (`gh-releases-zsync|<owner>|<repo>|latest|<package>-*-linux-
+    /// <arch>.AppImage.zsync`, `latest-all` where it takes pre-releases); none where the table has neither.
+    pub fn appimage_update(&self, arch: &str) -> Option<String> {
+        self.kompoz.appimage_update(&self.package, arch)
+    }
+
+    /// (stage 20) The signify public key a release's SHA256SUMS must be signed by (`updates.public_key`).
+    pub fn public_key(&self) -> Option<&str> {
+        self.kompoz.updates.as_ref()?.public_key.as_deref()
     }
 
     /// The largest icon (the one a single icon is made of).
@@ -273,12 +295,12 @@ fn from_metadata(p: &Json, target_dir: PathBuf, in_kompozr: bool, bin: Option<&s
         mpv,
         mpv_codecs_left_out: kompoz.mpv_codecs_left_out.clone(),
         android_manifest: kompoz.android_manifest(),
-        appimage_update: kompoz.linux_appimage_update.clone(),
         maintainer: kompoz
             .maintainer
             .clone()
             .or_else(|| p.get("authors").strings().into_iter().find(|a| a.contains('<') && a.ends_with('>'))),
         package,
+        kompoz,
     })
 }
 
@@ -391,7 +413,7 @@ mod tests {
         // libmpv without codecs: shipped, an offered set only, FFmpeg's codec names only.
         let without = text.replace("\"mpv\": false", "\"mpv\": {\"codecs_left_out\": [\"vvc\", \"hevc\"]}");
         let app = from_metadata(&json::parse(&without).unwrap(), dir.join("target"), false, None).unwrap();
-        assert_eq!((app.mpv, app.mpv_codecs_left_out), (Some(true), vec!["vvc".to_string(), "hevc".into()]));
+        assert_eq!((app.mpv, app.mpv_codecs_left_out.clone()), (Some(true), vec!["vvc".to_string(), "hevc".into()]));
         let not_offered = without.replace("[\"vvc\", \"hevc\"]", "[\"hevc\"]");
         let e = from_metadata(&json::parse(&not_offered).unwrap(), dir.join("target"), false, None).unwrap_err();
         assert!(e.starts_with("my-app: ") && e.contains("no libmpv package is built without exactly"), "{e}");
@@ -402,11 +424,33 @@ mod tests {
         let e = from_metadata(&json::parse(&bad).unwrap(), dir.join("target"), false, None).unwrap_err();
         assert!(e.contains("isn't a codec's name"), "{e}");
         // The AppImage's update information: the manifest standard's forms only.
-        assert_eq!(app.appimage_update, None);
+        assert_eq!(app.appimage_update("x86_64"), None);
         let info = "gh-releases-zsync|someone|my-app|latest|my-app-*-linux-x86_64.AppImage.zsync";
         let updated = text.replace("\"mpv\": false", &format!("\"linux\": {{\"appimage_update\": \"{info}\"}}"));
         let app = from_metadata(&json::parse(&updated).unwrap(), dir.join("target"), false, None).unwrap();
-        assert_eq!(app.appimage_update.as_deref(), Some(info));
+        assert_eq!(app.appimage_update("x86_64").as_deref(), Some(info));
+        // (derived from `updates.github` where the table doesn't give it: the arch's, pre-releases' too where taken)
+        let seed = kompoz_crypto::ed25519::SigningKey::from_seed(&[7; 32]);
+        let key = kompoz_crypto::signify::SecretKey::from_signing_key([1; 8], seed).public_key().to_base64();
+        let key = key.as_str();
+        let releases = text.replace(
+            "\"mpv\": false",
+            &format!("\"updates\": {{\"github\": \"someone/my-app\", \"public_key\": \"{key}\"}}"),
+        );
+        let app = from_metadata(&json::parse(&releases).unwrap(), dir.join("target"), false, None).unwrap();
+        assert_eq!(
+            app.appimage_update("aarch64").as_deref(),
+            Some("gh-releases-zsync|someone|my-app|latest|my-app-*-linux-aarch64.AppImage.zsync")
+        );
+        assert_eq!(app.public_key(), Some(key));
+        let pre = releases.replace("\"github\"", "\"prereleases\": true, \"github\"");
+        let app = from_metadata(&json::parse(&pre).unwrap(), dir.join("target"), false, None).unwrap();
+        assert_eq!(
+            app.appimage_update("x86_64").as_deref(),
+            Some("gh-releases-zsync|someone|my-app|latest-all|my-app-*-linux-x86_64.AppImage.zsync")
+        );
+        let bad_key = releases.replace(key, "RWQ");
+        assert!(from_metadata(&json::parse(&bad_key).unwrap(), dir.join("target"), false, None).is_err());
         let bad = updated.replace("|latest|", "|");
         let e = from_metadata(&json::parse(&bad).unwrap(), dir.join("target"), false, None).unwrap_err();
         assert!(e.starts_with("my-app: `linux.appimage_update` = ") && e.contains("five fields"), "{e}");

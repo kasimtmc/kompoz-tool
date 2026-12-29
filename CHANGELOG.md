@@ -164,10 +164,40 @@ runs this tool.
   stops packaging before the build. Afterwards the AppImage's `.upd_info` section is read back (an ELF reader of
   the tool's, no binutils) and must be the manifest's, and the `.zsync` must be this AppImage's (its Filename and
   Length; with `--check` its SHA-1). An earlier build's `.zsync` is removed, so a release can't ship a stale one.
+- Signed releases (KompozR's updater library: kompoz-api-index, kompoz-crypto and kompoz-archive pinned at KompozR
+  updater 6a7c31b2):
+  - `kompoz package` writes `SHA256SUMS` (`sha256sum`'s format, sorted by name) in its output folder, merged: the
+    lines of the files it made replaced or added, the others kept while their files are there. With
+    `KOMPOZ_SIGNING_KEY` (signify's unencrypted secret key, its file's text or its base64 line) it writes
+    `SHA256SUMS.sig` too, signify's Ed25519 signature by kompoz-crypto. The key's public half must be the
+    manifest's `[package.metadata.kompoz.updates] public_key` (checked before anything is built); a key for an app
+    whose manifest has none is an error; a manifest with a key and no secret gets its list unsigned and a warning.
+    An earlier signature is removed when the list changes unsigned.
+  - `kompoz release sign <dir>`: `SHA256SUMS` anew over every file of `<dir>` (not its folders or dot files), and
+    its signature; it fails without the key when the manifest has one. `kompoz release verify <dir>
+    [--public-key <key | file.pub>]`: the release checked as the updater checks it (the signature over the exact
+    bytes first, then every file's digest, every file listed, every problem said).
+  - `kompoz keys generate <file>`: a signify key pair, the secret created anew with mode 0600, the public key
+    beside it (`.pub`), the manifest's `public_key` line printed.
+- The .tar.gz lists what it installs in `lib/<package>/kompoz-installed-files.txt` (files and links, relative to
+  the prefix, sorted, the list itself among them), which the updater replaces a tar install by; `--check`
+  compares it with what the system's tar unpacks, and the README says to remove the app by it.
+- The AppImage's update information is derived from `[package.metadata.kompoz.updates] github` where
+  `linux.appimage_update` isn't given (kompoz-api-index's `App::appimage_update(package, arch)`:
+  `gh-releases-zsync|<owner>|<repo>|latest|<package>-*-linux-<arch>.AppImage.zsync`, `latest-all` with
+  `prereleases = true`).
+- The packages' zip and tar.gz writers are kompoz-archive's now (`write`: the same bytes as before, moved there),
+  and the prebuilt packages' archives are unpacked by its tar reader, which also refuses a link leading out of the
+  store's folder and a file written through one. APKs and bundles are read with its `zip::ZipReader`. SHA-256,
+  SHA-1 and the system's randomness (the Android key stores' and signatures') are kompoz-crypto's; the tool keeps
+  only its own civil-date helper.
+- The showcase's Gradle copy (`kompoz new --android`) follows KompozR 0.5.0's (`versionName` 0.5.0, `versionCode`
+  5).
 - The desktop entry's `Version` is the lowest Desktop Entry Specification version its keys need (1.0 for the
   keys written today), no longer 1.5: Ubuntu 22.04's desktop-file-validate 0.26 refused 1.5 ("not a known
   version"), which stopped `kompoz package linux` there.
 - `kompoz-tool-core`: all of the above as a Rust API, for editor plugins and developer tools. Its `libraries`
-  and `sha256` modules are now `kompoz-api-index`'s, re-exported (`libraries::Table::parse` takes the file's name
-  and the mode; `libraries::TABLE` is `libraries::PATH`), and `android::bridges::Bridges` is a folder and KompozR's
-  `Index` (`bridges.index.modules`).
+  module is `kompoz-api-index`'s and its `sha256` module kompoz-crypto's, re-exported (`libraries::Table::parse`
+  takes the file's name and the mode; `libraries::TABLE` is `libraries::PATH`), and `android::bridges::Bridges` is
+  a folder and KompozR's `Index` (`bridges.index.modules`). New: `release` (SHA256SUMS, its signature, verifying a
+  release), `keys` (`generate`), `project::AppCrate::find_with_table`.

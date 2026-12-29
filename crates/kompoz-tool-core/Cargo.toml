@@ -13,10 +13,14 @@ workspace = true
 [dependencies]
 # (editing an app's Cargo.toml keeping its comments and layout: `kompoz add`/`remove`)
 toml_edit.workspace = true
-# (inflating zips and the prebuilt packages' archives; gzipping the web's modules; the PNG pictures)
+# (inflating the prebuilt packages' archives; gzipping the web's modules)
 miniz_oxide = "0.9"
 # (KompozR's versions, tested set and compatibility matrix: `kompoz add` choosing compatible versions, `kompoz doctor`)
 kompoz-api-index = { workspace = true, features = ["archives"] }
+# (SHA-256 of the packages' files; signing SHA256SUMS: `kompoz package`, `kompoz release`, `kompoz keys`)
+kompoz-crypto.workspace = true
+# (the packages' .tar.gz and .zip written; APKs and bundles read)
+kompoz-archive.workspace = true
 
 # (`kompoz dev`'s file watching through the system's own events: inotify, ReadDirectoryChangesW; macOS's FSEvents
 # through its frameworks directly)

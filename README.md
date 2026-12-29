@@ -55,7 +55,10 @@ its format's version in its first record (`format <major>.<minor>`), and the too
 | `kompoz check` | Runs `cargo check`, with errors reported on the Kotlin-syntax lines (through `kompoz-lsp`). |
 | `kompoz preview …` | Lists and renders the app's previews. |
 | `kompoz web build \| serve` | Builds or serves the app for the web. |
-| `kompoz package linux \| windows \| macos \| android \| web [--check]` | Builds what is shipped: AppImage, Flatpak, .deb, .rpm, AUR, MSIX/zip, .app/.dmg, APK/AAB, or a web folder. An app without its own `android/` gets a Gradle project generated in its target directory. |
+| `kompoz package linux \| windows \| macos \| android \| web [--check]` | Builds what is shipped: AppImage, Flatpak, .deb, .rpm, AUR, MSIX/zip, .app/.dmg, APK/AAB, or a web folder. An app without its own `android/` gets a Gradle project generated in its target directory. It also writes `SHA256SUMS` of what it made, signed with `KOMPOZ_SIGNING_KEY` (see *Signed releases*). |
+| `kompoz release sign <dir>` | Writes `SHA256SUMS` over every file of `<dir>` and signs it into `SHA256SUMS.sig` with `KOMPOZ_SIGNING_KEY`. It fails without the key when the app's manifest has `updates.public_key`. For a release whose packages are made in several jobs: run it in the release job, over the collected files. |
+| `kompoz release verify <dir> [--public-key <key \| file.pub>]` | Checks a release as the app's updater does: the signature (by `--public-key`, else the app's `updates.public_key`) over `SHA256SUMS`, then every file's SHA-256, and that every file is listed. |
+| `kompoz keys generate <file>` | Makes a signing key pair in signify's format: the secret key in `<file>` (mode 0600, never over an existing file), the public key beside it (`.pub`), and prints the `public_key` line for the manifest. |
 | `kompoz windows-dist [<package>]` | Lays the app out as a folder for Windows. |
 | `kompoz licenses [--json] [--out <dir>] [--target <triple>]` | Lists the licenses of what the app ships, taken from its resolved graph for the target: <ul><li>each crate's license and license files</li><li>PATENTS files</li><li>KompozR's LICENSE and NOTICE</li><li>the system libraries packaged with it</li><li>the installed prebuilt packages</li></ul> |
 | `kompoz doctor [--json] [--sysinfo [--run]] [--install <part>…] [--update] [--yes]` | Reports the toolchain: <ul><li>Rust and its targets</li><li>Android SDK, NDK and cargo-ndk</li><li>the web's nightly and browsers</li><li>Windows' cross linker and software Vulkan</li><li>Linux packaging tools and libraries</li><li>macOS tools</li><li>kompoz-lsp</li><li>the prebuilt packages</li></ul>Inside an app's folder it also checks whether the app's KompozR packages work together. `--install` and `--update` show the commands they will run and run them only after a yes (`--yes`). `--sysinfo` prints the block an issue report needs: the system, CPU, memory, each GPU with its driver, the display, the media engines, the toolchain, and in an app's folder its KompozR and libraries (`--run`: the app's own `KOMPOZ_INFO` report too; `--json`). |
@@ -78,6 +81,35 @@ that changed. `zsync|<URL>` and `pling-v1-zsync|<id>|<file>` are taken too; any 
 manifest is read, and a file pattern that doesn't match this AppImage's `.zsync` (another arch's) before anything
 is built. After packaging, the section is read back and must be the manifest's value, and the `.zsync` must be
 this AppImage's (its name, length and, with `--check`, its SHA-1).
+
+When the manifest has `[package.metadata.kompoz.updates] github = "owner/repo"` (the releases the app updates
+itself from) and no `appimage_update`, the update information is derived from it:
+`gh-releases-zsync|owner|repo|latest|<package>-*-linux-<arch>.AppImage.zsync` (`latest-all` with
+`prereleases = true`).
+
+**Signed releases.** KompozR's updater library installs a release's file only when `SHA256SUMS` lists it with
+the right SHA-256, and, when the app's manifest has a public key, only when `SHA256SUMS.sig` (OpenBSD signify's
+Ed25519 signature) verifies with that key:
+
+```toml
+[package.metadata.kompoz.updates]
+github = "owner/repo"
+public_key = "RWQ…"   # `kompoz keys generate`'s, or signify's own (`signify -G -n`)
+```
+
+- `kompoz keys generate release.sec` makes the pair. Keep `release.sec` out of the repository: CI keeps its text
+  in a secret, given to the tool as `KOMPOZ_SIGNING_KEY` (the file's text or its base64 line).
+- `kompoz package` writes `SHA256SUMS` in its output folder, merged: the lines of the files it made are replaced or
+  added, and the other lines are kept while their files are there, so several runs into one folder make one list.
+  With `KOMPOZ_SIGNING_KEY` set it signs the list too. The key's public half must be the manifest's `public_key`,
+  and a key set for an app whose manifest has none is an error (its updater would never check it). A manifest with
+  a key and no secret: the list is written unsigned, with a warning that the updater would refuse the release.
+- `kompoz release sign dist` does the same over a whole folder of collected files, and `kompoz release verify dist`
+  checks the result. `signify -V -p release.pub -m SHA256SUMS` checks the signature too.
+
+The .tar.gz also lists what it installs in `lib/<package>/kompoz-installed-files.txt` (every file and link,
+relative to the prefix): the updater replaces a tar install by it and removes what an older version had that the
+newer one hasn't. `--check` compares the list with what the system's tar unpacks.
 
 ## Compatibility metadata
 

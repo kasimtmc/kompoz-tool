@@ -1,7 +1,7 @@
-//! The symmetric cryptography Android's key stores are locked with, and nothing more: SHA-1 (FIPS 180-4; JKS's
-//! key protector, PKCS #12's older MACs), HMAC (RFC 2104) over SHA-1 or SHA-256, PBKDF2 (RFC 8018) and AES (FIPS
-//! 197) in CBC mode with PKCS #7 padding — what a PKCS #12 file's PBES2 shrouds keys and certificates with (keytool's
-//! and Android Studio's since JDK 12). SHA-256 is KompozR's (`crate::sha256`: kompoz-api-index's).
+//! The symmetric cryptography Android's key stores are locked with, and nothing more: HMAC (RFC 2104) over SHA-1
+//! (JKS's key protector, PKCS #12's older MACs) or SHA-256, PBKDF2 (RFC 8018) and AES (FIPS 197) in CBC mode with
+//! PKCS #7 padding — what a PKCS #12 file's PBES2 shrouds keys and certificates with (keytool's and Android Studio's
+//! since JDK 12). SHA-1, SHA-256 and the system's randomness are KompozR's (kompoz-crypto's).
 
 /// A hash function of the two the key stores use.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -14,11 +14,7 @@ impl Hash {
     pub fn digest(self, data: &[u8]) -> Vec<u8> {
         match self {
             Hash::Sha1 => sha1(data).to_vec(),
-            Hash::Sha256 => {
-                let mut h = crate::sha256::Sha256::new();
-                h.update(data);
-                h.digest().to_vec()
-            }
+            Hash::Sha256 => sha256(data).to_vec(),
         }
     }
 
@@ -31,53 +27,8 @@ impl Hash {
     }
 }
 
-pub fn sha256(data: &[u8]) -> [u8; 32] {
-    let mut h = crate::sha256::Sha256::new();
-    h.update(data);
-    h.digest()
-}
-
-pub fn sha1(data: &[u8]) -> [u8; 20] {
-    let mut h: [u32; 5] = [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0];
-    let mut message = data.to_vec();
-    message.push(0x80);
-    while message.len() % 64 != 56 {
-        message.push(0);
-    }
-    message.extend_from_slice(&((data.len() as u64).wrapping_mul(8)).to_be_bytes());
-    for block in message.chunks(64) {
-        let mut w = [0u32; 80];
-        for i in 0..16 {
-            w[i] = u32::from_be_bytes(block[i * 4..i * 4 + 4].try_into().unwrap());
-        }
-        for i in 16..80 {
-            w[i] = (w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]).rotate_left(1);
-        }
-        let [mut a, mut b, mut c, mut d, mut e] = h;
-        for (i, &wi) in w.iter().enumerate() {
-            let (f, k) = match i {
-                0..=19 => ((b & c) | (!b & d), 0x5A827999),
-                20..=39 => (b ^ c ^ d, 0x6ED9EBA1),
-                40..=59 => ((b & c) | (b & d) | (c & d), 0x8F1BBCDC),
-                _ => (b ^ c ^ d, 0xCA62C1D6),
-            };
-            let t = a.rotate_left(5).wrapping_add(f).wrapping_add(e).wrapping_add(k).wrapping_add(wi);
-            e = d;
-            d = c;
-            c = b.rotate_left(30);
-            b = a;
-            a = t;
-        }
-        for (x, y) in h.iter_mut().zip([a, b, c, d, e]) {
-            *x = x.wrapping_add(y);
-        }
-    }
-    let mut out = [0u8; 20];
-    for (i, word) in h.iter().enumerate() {
-        out[i * 4..i * 4 + 4].copy_from_slice(&word.to_be_bytes());
-    }
-    out
-}
+pub use kompoz_crypto::sha1::sha1;
+pub use kompoz_crypto::sha256::sha256;
 
 pub fn hmac(hash: Hash, key: &[u8], data: &[u8]) -> Vec<u8> {
     let mut k = if key.len() > 64 { hash.digest(key) } else { key.to_vec() };
@@ -291,28 +242,11 @@ fn inv_shift_rows(s: &mut [u8; 16]) {
     }
 }
 
-/// Random bytes from the system (`/dev/urandom`; `RtlGenRandom` on Windows).
+/// Random bytes from the system's cryptographic randomness (kompoz-crypto's: getrandom, BCryptGenRandom,
+/// SecRandomCopyBytes).
 pub fn random_bytes(n: usize) -> Result<Vec<u8>, String> {
     let mut out = vec![0u8; n];
-    #[cfg(windows)]
-    {
-        #[link(name = "advapi32")]
-        unsafe extern "system" {
-            #[link_name = "SystemFunction036"]
-            fn rtl_gen_random(buffer: *mut u8, length: u32) -> u8;
-        }
-        // SAFETY: the buffer is `n` bytes long and writable.
-        if unsafe { rtl_gen_random(out.as_mut_ptr(), n as u32) } == 0 {
-            return Err("the system gave no random bytes".into());
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        use std::io::Read;
-        std::fs::File::open("/dev/urandom")
-            .and_then(|mut f| f.read_exact(&mut out))
-            .map_err(|e| format!("/dev/urandom: {e}"))?;
-    }
+    kompoz_crypto::random::fill(&mut out).map_err(|e| format!("the system's randomness: {e}"))?;
     Ok(out)
 }
 

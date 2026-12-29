@@ -94,7 +94,7 @@ fn exec_value(program: &str) -> String {
 
 /// The date of today (UTC) as `YYYY-MM-DD` (`SOURCE_DATE_EPOCH`'s where it is set).
 pub(crate) fn release_date() -> String {
-    let (y, m, d) = super::archive::civil_from_days((super::archive::mtime() / 86_400) as i64);
+    let (y, m, d) = crate::date::civil_from_days((kompoz_archive::write::source_date_epoch() / 86_400) as i64);
     format!("{y:04}-{m:02}-{d:02}")
 }
 
@@ -183,7 +183,7 @@ pub(crate) mod tests {
             mpv_codecs_left_out: Vec::new(),
             maintainer: None,
             android_manifest: None,
-            appimage_update: None,
+            kompoz: Default::default(),
         }
     }
 

@@ -8,9 +8,10 @@
 //! require-corp` (the hosting's settings), the page is cross-origin isolated and its media decoders run on several
 //! threads; served without, it plays as without the module.
 
+use super::Options;
 use super::app::App;
-use super::{Options, archive};
 use crate::web::WebApp;
+use kompoz_archive::write as archive;
 use std::path::{Path, PathBuf};
 
 pub(crate) fn run(root: &Path, app: &App, o: &Options, out: &Path) -> Result<Vec<PathBuf>, String> {

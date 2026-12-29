@@ -81,7 +81,17 @@ dosyasında sabitlenmiştir. Bir dosya, biçiminin sürümünü ilk kaydında s�
 - **`kompoz web build | serve`**: Uygulamayı web için derler ya da sunar.
 - **`kompoz package linux | windows | macos | android | web [--check]`**: Dağıtılacak paketi oluşturur: AppImage,
   Flatpak, .deb, .rpm, AUR, MSIX/zip, .app/.dmg, APK/AAB ya da bir web klasörü. Kendi `android/` klasörü olmayan
-  uygulamaya, hedef klasöründe bir Gradle projesi üretilir.
+  uygulamaya, hedef klasöründe bir Gradle projesi üretilir. Yaptıklarının `SHA256SUMS` dosyasını da yazar,
+  `KOMPOZ_SIGNING_KEY` ile imzalar (bkz. *İmzalı sürümler*).
+- **`kompoz release sign <klasör>`**: `<klasör>`deki her dosya için `SHA256SUMS` yazar ve onu `KOMPOZ_SIGNING_KEY`
+  ile `SHA256SUMS.sig` olarak imzalar. Uygulamanın manifestinde `updates.public_key` varsa anahtar olmadan hata
+  verir. Paketleri birkaç işte yapılan bir sürümde, toplanan dosyalar üzerinde sürüm işinde çalıştırılır.
+- **`kompoz release verify <klasör> [--public-key <anahtar | dosya.pub>]`**: Sürümü uygulamanın güncelleyicisi gibi
+  denetler: önce `SHA256SUMS` üzerindeki imzayı (`--public-key` ile, verilmezse uygulamanın `updates.public_key`'i
+  ile), sonra her dosyanın SHA-256'sını ve her dosyanın listede olduğunu.
+- **`kompoz keys generate <dosya>`**: signify biçiminde bir imza anahtarı çifti oluşturur: gizli anahtar `<dosya>`ya
+  (kip 0600, var olan bir dosyanın üzerine asla yazılmaz), açık anahtar yanına (`.pub`); manifest için `public_key`
+  satırını yazdırır.
 - **`kompoz windows-dist [<paket>]`**: Uygulamayı Windows için bir klasör olarak dizer.
 - **`kompoz licenses [--json] [--out <klasör>] [--target <üçlü>]`**: Hedef için çözülmüş grafikten uygulamanın
   dağıttıklarının lisanslarını listeler:
@@ -123,6 +133,36 @@ değişen bloklarla günceller. `zsync|<URL>` ve `pling-v1-zsync|<kimlik>|<dosya
 değer manifest okunurken reddedilir, bu AppImage'ın `.zsync` dosyasına uymayan bir dosya kalıbı (başka bir
 mimarininki) da daha hiçbir şey derlenmeden. Paketlemeden sonra bölüm geri okunur ve manifestteki değer olmalıdır;
 `.zsync` de bu AppImage'ın olmalıdır (adı, uzunluğu ve `--check` ile SHA-1'i).
+
+Manifestte `appimage_update` yoksa ama `[package.metadata.kompoz.updates] github = "owner/repo"` (uygulamanın
+kendini güncellediği sürümler) varsa güncelleme bilgisi ondan türetilir:
+`gh-releases-zsync|owner|repo|latest|<paket>-*-linux-<mimari>.AppImage.zsync` (`prereleases = true` ile
+`latest-all`).
+
+**İmzalı sürümler.** KompozR'ın güncelleyici kütüphanesi bir sürümün dosyasını ancak `SHA256SUMS` onu doğru
+SHA-256'sıyla listeliyorsa kurar; uygulamanın manifestinde bir açık anahtar varsa ayrıca `SHA256SUMS.sig` (OpenBSD
+signify'ın Ed25519 imzası) o anahtarla doğrulanmalıdır:
+
+```toml
+[package.metadata.kompoz.updates]
+github = "owner/repo"
+public_key = "RWQ…"   # `kompoz keys generate`'in ya da signify'ın kendisinin (`signify -G -n`)
+```
+
+- Anahtar çiftini `kompoz keys generate release.sec` oluşturur. `release.sec` depoya girmez: CI onun metnini bir
+  gizli değişkende tutar ve araca `KOMPOZ_SIGNING_KEY` olarak verir (dosyanın metni ya da base64 satırı).
+- `kompoz package`, çıktı klasörüne `SHA256SUMS` yazar ve klasördekiyle birleştirir: yaptığı dosyaların satırları
+  değiştirilir ya da eklenir, öteki satırlar dosyaları durdukça kalır; böylece aynı klasöre yapılan birkaç çalıştırma
+  tek bir liste olur. `KOMPOZ_SIGNING_KEY` tanımlıysa listeyi imzalar da. Anahtarın açık yarısı manifestteki
+  `public_key` olmalıdır; manifestinde anahtar olmayan bir uygulama için anahtar verilmesi hatadır (güncelleyicisi
+  imzayı hiç denetlemezdi). Manifestte anahtar var ama gizli anahtar yoksa liste imzasız yazılır ve güncelleyicinin
+  sürümü reddedeceği uyarısı verilir.
+- `kompoz release sign dist` aynısını toplanan dosyaların bütün klasörü için yapar, `kompoz release verify dist`
+  sonucu denetler. İmzayı `signify -V -p release.pub -m SHA256SUMS` de denetler.
+
+.tar.gz ayrıca kurduklarını `lib/<paket>/kompoz-installed-files.txt` dosyasında listeler (önekten göreli her dosya
+ve bağlantı): güncelleyici tar kurulumunu buna göre değiştirir, eski sürümde olup yenisinde olmayanları siler.
+`--check` listeyi sistemin tar'ının açtıklarıyla karşılaştırır.
 
 ## Uyumluluk bilgisi
 

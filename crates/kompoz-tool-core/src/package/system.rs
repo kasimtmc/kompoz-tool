@@ -122,7 +122,7 @@ const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Au
 /// A time (seconds since 1970, UTC) as Debian's changelog writes it (RFC 5322's): `Thu, 17 Dec 2026 06:00:00 +0000`.
 fn changelog_time(secs: u64) -> String {
     let days = secs / 86_400;
-    let (y, m, d) = super::archive::civil_from_days(days as i64);
+    let (y, m, d) = crate::date::civil_from_days(days as i64);
     let s = secs % 86_400;
     format!(
         "{}, {d:02} {} {y:04} {:02}:{:02}:{:02} +0000",
@@ -137,7 +137,7 @@ fn changelog_time(secs: u64) -> String {
 /// A day as an rpm's %changelog writes it: `Thu Dec 17 2026`.
 fn rpm_changelog_day(secs: u64) -> String {
     let days = secs / 86_400;
-    let (y, m, d) = super::archive::civil_from_days(days as i64);
+    let (y, m, d) = crate::date::civil_from_days(days as i64);
     format!("{} {} {d:02} {y:04}", WEEKDAYS[(days % 7) as usize], MONTHS[m as usize - 1])
 }
 
@@ -350,7 +350,8 @@ pub(crate) fn make_deb(
     let doc = dir.join("usr/share/doc").join(package_name(&app.package));
     write_file(&doc.join("copyright"), deb_copyright(app).as_bytes(), 0o644)?;
     // (gzipped as Debian's tools do: the best compression, no name, no time)
-    let changelog = super::archive::gzip_at(deb_changelog(app, super::archive::mtime()).as_bytes(), 0);
+    let changelog =
+        kompoz_archive::write::gzip_at(deb_changelog(app, kompoz_archive::write::source_date_epoch()).as_bytes(), 0);
     write_file(&doc.join("changelog.gz"), &changelog, 0o644)?;
     let program = tree.join("lib").join(&app.package).join(&app.bin);
     let program = std::fs::read(&program).map_err(|e| format!("{}: {e}", program.display()))?;
@@ -502,7 +503,7 @@ pub(crate) fn rpm_spec(app: &App, tree: &Path, files: &[String], needs: &Needs) 
         description = text(&wrapped(description_of(app), 79).join("\n")),
         tree = tree.display(),
         files = files.join("\n"),
-        day = rpm_changelog_day(super::archive::mtime()),
+        day = rpm_changelog_day(kompoz_archive::write::source_date_epoch()),
     )
 }
 

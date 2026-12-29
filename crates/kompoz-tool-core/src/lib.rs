@@ -15,9 +15,11 @@ pub mod android;
 pub mod browser;
 pub mod check;
 pub mod cli;
+mod date;
 pub mod dev;
 pub mod doctor;
 pub mod framework;
+pub mod keys;
 /// The umbrella crate's table of libraries (`libraries.txt` beside `kompoz`'s manifest): KompozR's own model and
 /// parser of it, which the tool reads the app's `kompoz`'s table with ([`linked::umbrella_table`]).
 pub use kompoz_api_index::libraries;
@@ -30,8 +32,9 @@ pub mod pe;
 pub mod prebuilt;
 pub mod preview;
 pub mod project;
+pub mod release;
 pub mod repository;
-/// SHA-256: KompozR's (the one the Android bridges' sources' hashes are taken with).
-pub use kompoz_api_index::sha256;
+/// SHA-256: KompozR's (kompoz-crypto's: the one the Android bridges' sources' hashes are taken with).
+pub use kompoz_crypto::sha256;
 pub mod web;
 pub mod windows_dist;

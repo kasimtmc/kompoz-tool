@@ -579,7 +579,7 @@ pub fn self_signed(
 /// `secs` (Unix time) `years` later as X.509's UTCTime (before 2050) or GeneralizedTime.
 fn time(secs: u64, years: u32) -> Vec<u8> {
     let days = (secs / 86_400) as i64;
-    let (y, m, d) = crate::package::archive::civil_from_days(days);
+    let (y, m, d) = crate::date::civil_from_days(days);
     let y = y + years as i64;
     let rest = secs % 86_400;
     let (hh, mm, ss) = (rest / 3600, rest % 3600 / 60, rest % 60);

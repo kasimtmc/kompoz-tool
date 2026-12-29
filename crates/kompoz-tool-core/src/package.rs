@@ -36,6 +36,10 @@
 //!         [--profile <name>] [--out <dir>] [--no-build] [--check]
 //! ```
 //!
+//! What is made is listed in `SHA256SUMS` in the same folder (`sha256sum`'s format, merged: the lines of an earlier
+//! run's files kept), signed into `SHA256SUMS.sig` where `KOMPOZ_SIGNING_KEY` holds the secret key of the manifest's
+//! `[package.metadata.kompoz.updates] public_key` (release.rs): what an app's updater requires of a release.
+//!
 //! `--check` runs what was made as a user would get it: the archives unpacked (by the system's own tar, unzip),
 //! the program started headless by a script that takes a shot and quits (lavapipe where no GPU is asked for),
 //! the AppImage itself run (`--appimage-extract-and-run` without FUSE), the Flatpak run in its sandbox, the web
@@ -45,7 +49,6 @@
 
 mod android;
 pub(crate) mod app;
-pub(crate) mod archive;
 mod desktop;
 mod libraries;
 mod linux;
@@ -222,13 +225,21 @@ pub fn make(cwd: &Path, o: &Options) -> Result<Vec<PathBuf>, String> {
     };
     std::fs::create_dir_all(&out).map_err(|e| format!("{}: {e}", out.display()))?;
     println!("package: {} {} ({}) for {}", app.name, app.version, app.id, o.platform);
-    let made = match o.platform.as_str() {
+    // (the signing key checked against the manifest's before anything is built)
+    let key = crate::release::signing_key(app.public_key(), crate::release::signing_key_from_env()?, false)?;
+    let mut made = match o.platform.as_str() {
         "linux" => linux::run(root, &app, o, &out)?,
         "windows" => windows::run(root, &app, o, &out)?,
         "macos" => macos::run(root, &app, o, &out)?,
         "android" => android::run(root, &app, o, &out)?,
         _ => web::run(root, &app, o, &out)?,
     };
+    // (SHA256SUMS of what was made, merged into the folder's: the lines of other runs' files kept)
+    let files: Vec<PathBuf> =
+        made.iter().filter(|p| p.is_file() && p.parent() == Some(out.as_path())).cloned().collect();
+    if !files.is_empty() {
+        made.extend(crate::release::write_sums(&out, &files, true, key.as_ref(), &app.package)?);
+    }
     for path in &made {
         println!("package: {}", path.display());
     }

@@ -608,7 +608,7 @@ pub fn build(input: &Input) -> Result<Output, String> {
     }
 
     // the APK
-    let linked_zip = kompoz_api_index::jar::Jar::open(&linked)?;
+    let linked_zip = kompoz_archive::zip::ZipReader::open(&linked)?;
     let mut entries = vec![Entry::deflated("AndroidManifest.xml", linked_zip.bytes("AndroidManifest.xml")?)];
     for (i, bytes) in dex_files.iter().enumerate() {
         entries.push(Entry::stored(dex_name(i), bytes.clone(), 4));
@@ -639,7 +639,7 @@ pub fn build(input: &Input) -> Result<Output, String> {
 
     // the bundle
     let bundle = if input.bundle {
-        let proto = kompoz_api_index::jar::Jar::open(&link(true)?)?;
+        let proto = kompoz_archive::zip::ZipReader::open(&link(true)?)?;
         let mut files: Vec<(String, Vec<u8>)> = Vec::new();
         files.push(("base/manifest/AndroidManifest.xml".into(), proto.bytes("AndroidManifest.xml")?));
         for name in proto.all_names() {
