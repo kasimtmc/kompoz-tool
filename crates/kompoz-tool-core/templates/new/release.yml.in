@@ -1,0 +1,154 @@
+name: Release
+
+# {{title}}'s release, written by `kompoz new`: on a pushed tag `v*` (v0.1.0: Cargo.toml's version), the app
+# packaged on each platform's runner (`kompoz package <platform>`), then the tag's GitHub release with the packages,
+# SHA256SUMS and its signature (SHA256SUMS.sig). By hand (workflow_dispatch): a dry run, everything but the release,
+# the packages and the sums kept as the run's artifacts.
+#
+# Updates (KompozR's updater library: `[package.metadata.kompoz.updates]` in Cargo.toml, `kompoz::app_updates!()`):
+# the app's updater installs a release's file only when SHA256SUMS lists it, and, when the manifest has a
+# `public_key`, only when SHA256SUMS.sig verifies with that key. To sign:
+#
+# 1. `kompoz keys generate release.sec` makes a key pair and prints the manifest's `public_key = "RW…"` line.
+# 2. The secret key's file's text goes into this repository's secret KOMPOZ_SIGNING_KEY (Settings › Secrets and
+#    variables › Actions › New repository secret); then delete release.sec or keep it offline. Never commit it.
+# 3. With `public_key` in the manifest a release can't be made unsigned: the release job fails without the secret.
+#
+# The secret is handed to the signing step's environment alone and read by the tool, which never prints it. The
+# AppImage's .zsync (its update information, from `updates.github` or `[package.metadata.kompoz.linux]
+# appimage_update`) is attached too: AppImageUpdate and the AppImage launchers update from the latest release.
+# Android (`kompoz package android`: the NDK, cargo-ndk, Java) and the web (`kompoz package web`: the nightly
+# `kompoz doctor` names) are packaged by jobs of the same shape, each uploading its files as a `package-*` artifact.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # The kompoz tool, installed from its Git repository until it is published on crates.io (then: `cargo install
+  # --locked kompoz-tool`). Pin a revision with `--rev <commit>` for builds that stay the same.
+  KOMPOZ_TOOL: --git https://github.com/kasimtmc/kompoz-tool kompoz-tool
+
+jobs:
+  # Linux: the .tar.gz, the AppImage and its .zsync, the .deb (dpkg-deb is on the runner); each run headless as a
+  # user gets it (`--check`, on Mesa's lavapipe).
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Vulkan on lavapipe and fonts (the packages' check), the desktop files' validators
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libvulkan1 mesa-vulkan-drivers fonts-dejavu-core \
+            libfontconfig1 desktop-file-utils appstream
+      - name: The kompoz tool
+        run: cargo install --locked $KOMPOZ_TOOL
+      - name: kompoz package linux
+        run: kompoz package linux --deb --check --out dist
+      - uses: actions/upload-artifact@v4
+        with:
+          retention-days: 3
+          name: package-linux
+          path: |
+            dist/*.tar.gz
+            dist/*.AppImage
+            dist/*.AppImage.zsync
+            dist/*.deb
+          if-no-files-found: error
+
+  # Windows: the program's folder as a .zip (no software driver shipped: the computer's own GPU driver draws).
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: The kompoz tool
+        run: cargo install --locked $KOMPOZ_TOOL
+      - name: kompoz package windows
+        run: kompoz package windows --no-software-driver --out dist
+      - uses: actions/upload-artifact@v4
+        with:
+          retention-days: 3
+          name: package-windows
+          path: dist/*.zip
+          if-no-files-found: error
+
+  # macOS: the .app signed ad hoc, as a .zip and a .dmg, run headless from the bundle (`--check`).
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: The kompoz tool
+        run: cargo install --locked $KOMPOZ_TOOL
+      - name: kompoz package macos
+        run: kompoz package macos --check --out dist
+      - uses: actions/upload-artifact@v4
+        with:
+          retention-days: 3
+          name: package-macos
+          path: |
+            dist/*.zip
+            dist/*.dmg
+          if-no-files-found: error
+
+  # The release: SHA256SUMS over every file collected and its signature (`kompoz release sign`), checked as the
+  # app's updater checks it (`kompoz release verify`); on a tag the GitHub release, its notes GitHub's (the changes
+  # since the last tag), a pre-release where the version has a `-`.
+  release:
+    needs: [linux, windows, macos]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: The kompoz tool
+        run: cargo install --locked $KOMPOZ_TOOL
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: package-*
+          path: dist
+          merge-multiple: true
+      # (the secret in this step's environment only; unset, SHA256SUMS is written unsigned where the manifest has no
+      # public_key, and the step fails where it has one)
+      - name: SHA256SUMS and its signature (kompoz release sign)
+        env:
+          KOMPOZ_SIGNING_KEY: ${{ secrets.KOMPOZ_SIGNING_KEY }}
+        run: kompoz release sign dist
+      - name: The release checked (kompoz release verify)
+        run: |
+          kompoz release verify dist
+          ls -l dist
+      - uses: actions/upload-artifact@v4
+        if: github.event_name != 'push'
+        with:
+          retention-days: 3
+          name: release-sums
+          path: dist/SHA256SUMS*
+          if-no-files-found: error
+      - name: The GitHub release
+        if: github.event_name == 'push' && github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          prerelease=()
+          case "$TAG" in *-*) prerelease=(--prerelease) ;; esac
+          gh release create "$TAG" dist/* --title "{{title}} ${TAG#v}" --generate-notes --verify-tag "${prerelease[@]}"

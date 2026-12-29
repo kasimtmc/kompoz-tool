@@ -14,7 +14,11 @@
 //! build.rs          Windows' resources (icon, manifest, version)
 //! icons/            its icon (16, 32, 48, 256 pixels: drawn here; replace them with your own)
 //! README.md, .gitignore
-//! android/          with --android: its Gradle project (KompozR's Android side found through `cargo metadata`, its
+//! .github/workflows/release.yml
+//!                   (outside KompozR's workspace) its release on a pushed tag: packaged on each desktop's runner,
+//!                   SHA256SUMS over the files and its signature (`kompoz release sign`, the repository's secret
+//!                   KOMPOZ_SIGNING_KEY), the AppImage's .zsync attached: what the app's updater checks
+//! android/         with --android: its Gradle project (KompozR's Android side found through `cargo metadata`, its
 //!                   library built by cargo-ndk), made of the tool's copy of KompozR's showcase's
 //! .cargo/config.toml  with --web the web's check (`cargo +nightly check-web`)
 //! ```
@@ -38,6 +42,8 @@ const MAIN_RS: &str = include_str!("../templates/new/main.rs.in");
 const LIB_KOTLIN: &str = include_str!("../templates/new/lib-kotlin.rs.in");
 const APP_KR: &str = include_str!("../templates/new/app.kr.in");
 const LIB_RUST: &str = include_str!("../templates/new/lib-rust.rs.in");
+// (stage 20) The app's release workflow: its packages, SHA256SUMS and its signature, the AppImage's .zsync
+const RELEASE_WORKFLOW: &str = include_str!("../templates/new/release.yml.in");
 const LIBRARY_TOML: &str = include_str!("../templates/library/Cargo.toml.in");
 const LIBRARY_RS: &str = include_str!("../templates/library/lib.rs.in");
 const LIBRARY_TEST: &str = include_str!("../templates/library/test.rs.in");
@@ -182,6 +188,19 @@ fn fill(template: &str, values: &[(&str, &str)]) -> Result<String, String> {
     }
     match text.find("{{") {
         Some(at) => Err(format!("a template's value missing: {}", &text[at..text.len().min(at + 30)])),
+        None => Ok(text),
+    }
+}
+
+/// (stage 20) The app's release workflow (templates/new/release.yml.in) for the app `title`: its placeholders
+/// filled, GitHub's own expressions (`${{ secrets.… }}`, a space inside their braces) kept as they are. The title is
+/// written into a shell string and a comment: its quotes, `$`, backquotes, backslashes and control characters left
+/// out.
+fn release_workflow(title: &str) -> Result<String, String> {
+    let title: String = title.chars().filter(|c| !matches!(c, '"' | '$' | '`' | '\\') && !c.is_control()).collect();
+    let text = RELEASE_WORKFLOW.replace("{{title}}", title.trim());
+    match text.match_indices("{{").find(|(at, _)| !text[at + 2..].starts_with(' ')) {
+        Some((at, _)) => Err(format!("the release workflow's value missing: {}", &text[at..text.len().min(at + 30)])),
         None => Ok(text),
     }
 }
@@ -368,6 +387,10 @@ pub fn create(o: &Options) -> Result<PathBuf, String> {
     }
     if o.android {
         android_project(&dir, &values, &o.name, &id)?;
+    }
+    // (stage 20: its release, where it is a repository of its own; KompozR's examples are released by KompozR's)
+    if !member {
+        write(&dir.join(".github/workflows/release.yml"), release_workflow(&title)?.as_bytes())?;
     }
     write(&dir.join("README.md"), readme(o, &title, &id).as_bytes())?;
     println!("new: {} ({}, {id}) in {}", title, if o.kotlin { "Kotlin's syntax" } else { "Rust's" }, dir.display());
@@ -622,6 +645,39 @@ mod tests {
             assert_eq!(main.contains(".icon_bytes(kompoz::app_icon!())"), has, "{main}");
             assert!(main.contains(".id(kompoz::app_id!())") && !main.contains("{{"), "{main}");
         }
+        std::fs::remove_dir_all(&parent).unwrap();
+    }
+
+    /// (stage 20) A new app's release workflow: its packages with the AppImage's .zsync, SHA256SUMS signed by
+    /// `kompoz release sign` with the repository's secret in that step's environment alone (never echoed, never in
+    /// a file), verified, then the release; the title filled, GitHub's expressions kept.
+    #[test]
+    fn a_new_app_has_its_release_workflow() {
+        let parent = std::env::temp_dir().join(format!("kompoz-new-release-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&parent);
+        let mut o = Options::new("notes");
+        o.path = Some(parent.clone());
+        o.title = Some("Notes \"$HOME\"".into());
+        o.framework = Some(Source::Registry { version: "0.6".into() });
+        let dir = create(&o).unwrap();
+        let workflow = std::fs::read_to_string(dir.join(".github/workflows/release.yml")).unwrap();
+        for part in [
+            "dist/*.AppImage.zsync",
+            "kompoz release sign dist",
+            "kompoz release verify dist",
+            "KOMPOZ_SIGNING_KEY: ${{ secrets.KOMPOZ_SIGNING_KEY }}",
+            "--title \"Notes HOME ${TAG#v}\"",
+            "tags: [\"v*\"]",
+        ] {
+            assert!(workflow.contains(part), "{part}: {workflow}");
+        }
+        assert!(!workflow.contains("{{title}}") && !workflow.contains("\t"), "{workflow}");
+        // (the secret named once in an environment, nowhere else but the comments)
+        let lines: Vec<&str> =
+            workflow.lines().filter(|l| l.contains("KOMPOZ_SIGNING_KEY") && !l.trim_start().starts_with('#')).collect();
+        assert_eq!(lines, ["          KOMPOZ_SIGNING_KEY: ${{ secrets.KOMPOZ_SIGNING_KEY }}"]);
+        assert!(!workflow.contains("set -x") && !workflow.contains("secrets.KOMPOZ_SIGNING_KEY }} >"));
+        assert!(release_workflow("A").is_ok());
         std::fs::remove_dir_all(&parent).unwrap();
     }
 

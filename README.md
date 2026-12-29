@@ -106,6 +106,9 @@ public_key = "RWQ…"   # `kompoz keys generate`'s, or signify's own (`signify -
   a key and no secret: the list is written unsigned, with a warning that the updater would refuse the release.
 - `kompoz release sign dist` does the same over a whole folder of collected files, and `kompoz release verify dist`
   checks the result. `signify -V -p release.pub -m SHA256SUMS` checks the signature too.
+- `kompoz new` writes an app's `.github/workflows/release.yml` doing all of it: on a pushed tag the packages of
+  each desktop (the AppImage's `.zsync` among them), then `kompoz release sign dist` with the repository's secret
+  `KOMPOZ_SIGNING_KEY` in that one step's environment, `kompoz release verify dist`, and the GitHub release.
 
 The .tar.gz also lists what it installs in `lib/<package>/kompoz-installed-files.txt` (every file and link,
 relative to the prefix): the updater replaces a tar install by it and removes what an older version had that the

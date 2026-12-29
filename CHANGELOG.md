@@ -186,6 +186,13 @@ runs this tool.
   `linux.appimage_update` isn't given (kompoz-api-index's `App::appimage_update(package, arch)`:
   `gh-releases-zsync|<owner>|<repo>|latest|<package>-*-linux-<arch>.AppImage.zsync`, `latest-all` with
   `prereleases = true`).
+- `kompoz new` writes the app's release workflow, `.github/workflows/release.yml` (where the app is a repository
+  of its own): on a pushed tag `v*`, the app packaged on Linux (the .tar.gz, the AppImage with its `.zsync`, the
+  .deb), Windows (the zip) and macOS (the zip and the dmg) runners, then `kompoz release sign dist` (the
+  repository's secret `KOMPOZ_SIGNING_KEY` in that step's environment alone) and `kompoz release verify dist`,
+  and the tag's GitHub release with the packages, `SHA256SUMS` and `SHA256SUMS.sig`. By hand (workflow_dispatch)
+  the same as a dry run, the sums kept as an artifact. Its comments say how to make the key and keep its secret
+  half in the repository's secrets, never in the repository.
 - The packages' zip and tar.gz writers are kompoz-archive's now (`write`: the same bytes as before, moved there),
   and the prebuilt packages' archives are unpacked by its tar reader, which also refuses a link leading out of the
   store's folder and a file written through one. APKs and bundles are read with its `zip::ZipReader`. SHA-256,
