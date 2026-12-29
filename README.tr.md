@@ -108,6 +108,22 @@ dosyasında sabitlenmiştir. Bir dosya, biçiminin sürümünü ilk kaydında s�
   (`--run`: uygulamanın kendi `KOMPOZ_INFO` raporu da; `--json`).
 - **`kompoz packages list | install | remove | update | archive`**: Hazır paket deposunu ve yerel deposunu yönetir.
 
+**AppImage güncellemeleri.** AppImage'ını GitHub'ın sürümlerinde yayımlayan bir uygulama, sonraki sürümlerinin
+nerede olduğunu manifestinde, AppImage belirtiminin güncelleme bilgisiyle söyler:
+
+```toml
+[package.metadata.kompoz.linux]
+appimage_update = "gh-releases-zsync|owner|repo|latest|my-app-*-linux-x86_64.AppImage.zsync"
+```
+
+`kompoz package linux` bunu AppImage'a gömer (`.upd_info` bölümü) ve yanına
+`<paket>-<sürüm>-linux-<mimari>.AppImage.zsync` dosyasını yazar (appimagetool'un kendi zsyncmake'i: ayrıca bir şey
+kurmak gerekmez). İkisini de sürümde yayımlayın: AppImageUpdate ve AppImage başlatıcıları uygulamayı yalnızca
+değişen bloklarla günceller. `zsync|<URL>` ve `pling-v1-zsync|<kimlik>|<dosya>` biçimleri de alınır; başka bir
+değer manifest okunurken reddedilir, bu AppImage'ın `.zsync` dosyasına uymayan bir dosya kalıbı (başka bir
+mimarininki) da daha hiçbir şey derlenmeden. Paketlemeden sonra bölüm geri okunur ve manifestteki değer olmalıdır;
+`.zsync` de bu AppImage'ın olmalıdır (adı, uzunluğu ve `--check` ile SHA-1'i).
+
 ## Uyumluluk bilgisi
 
 `kompoz doctor` ve `kompoz add`, her KompozR paketinin şu bölümünü KompozR'ın tanımladığı gibi okur (araç,

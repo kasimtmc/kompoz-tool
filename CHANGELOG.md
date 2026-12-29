@@ -156,6 +156,17 @@ runs this tool.
   (build/kompozr-manifest/AndroidManifest.xml, as KompozR's showcase makes it; the showcase template follows KompozR's).
   `kompoz package android --check` fails where the merged manifest lacks one of them (a project made before the key:
   what to take from `kompoz new --android`'s files).
+- AppImage updates: an app's `[package.metadata.kompoz.linux] appimage_update` (the manifest standard's, the
+  AppImage specification's update information: `gh-releases-zsync|<owner>|<repo>|<release>|<file>.zsync`,
+  `zsync|<URL>`, `pling-v1-zsync|<id>|<file>.zsync`; kompoz-api-index pinned at KompozR appimage-update 2c287620)
+  is embedded by appimagetool (`--updateinformation`), which runs in the output folder so that its own zsyncmake
+  writes `<AppImage>.zsync` beside the AppImage. A file pattern that doesn't match this AppImage's `.zsync`
+  stops packaging before the build. Afterwards the AppImage's `.upd_info` section is read back (an ELF reader of
+  the tool's, no binutils) and must be the manifest's, and the `.zsync` must be this AppImage's (its Filename and
+  Length; with `--check` its SHA-1). An earlier build's `.zsync` is removed, so a release can't ship a stale one.
+- The desktop entry's `Version` is the lowest Desktop Entry Specification version its keys need (1.0 for the
+  keys written today), no longer 1.5: Ubuntu 22.04's desktop-file-validate 0.26 refused 1.5 ("not a known
+  version"), which stopped `kompoz package linux` there.
 - `kompoz-tool-core`: all of the above as a Rust API, for editor plugins and developer tools. Its `libraries`
   and `sha256` modules are now `kompoz-api-index`'s, re-exported (`libraries::Table::parse` takes the file's name
   and the mode; `libraries::TABLE` is `libraries::PATH`), and `android::bridges::Bridges` is a folder and KompozR's

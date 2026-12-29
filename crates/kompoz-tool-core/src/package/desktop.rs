@@ -1,4 +1,5 @@
-//! What Linux's desktops read of an app: its desktop entry (freedesktop's Desktop Entry Specification 1.5), its
+//! What Linux's desktops read of an app: its desktop entry (freedesktop's Desktop Entry Specification: the lowest
+//! version its keys need, which every desktop-file-validate knows), its
 //! AppStream metadata (`<id>.metainfo.xml`: what software centers, Flathub and appimagetool's check show and
 //! validate) and its icons in the hicolor theme (`share/icons/hicolor/<n>x<n>/apps/<id>.png`).
 
@@ -22,18 +23,60 @@ fn entry_value(text: &str) -> String {
 pub(crate) fn desktop_entry(app: &App, exec: &str) -> String {
     let mut categories = app.categories.join(";");
     categories.push(';');
-    let mime_types =
-        if app.mime_types.is_empty() { String::new() } else { format!("MimeType={};\n", app.mime_types.join(";")) };
-    format!(
-        "[Desktop Entry]\nType=Application\nVersion=1.5\nName={}\nComment={}\nExec={}{}\nIcon={}\nTerminal=false\n\
-         Categories={categories}\n{mime_types}StartupWMClass={}\nStartupNotify=true\n",
-        entry_value(&app.name),
-        entry_value(&app.summary),
-        exec_value(exec),
-        super::app::field_code(app.opens),
-        app.id,
-        app.id,
-    )
+    let mut keys = vec![
+        ("Type", "Application".to_string()),
+        ("Name", entry_value(&app.name)),
+        ("Comment", entry_value(&app.summary)),
+        ("Exec", format!("{}{}", exec_value(exec), super::app::field_code(app.opens))),
+        ("Icon", app.id.clone()),
+        ("Terminal", "false".into()),
+        ("Categories", categories),
+    ];
+    if !app.mime_types.is_empty() {
+        keys.push(("MimeType", format!("{};", app.mime_types.join(";"))));
+    }
+    keys.push(("StartupWMClass", app.id.clone()));
+    keys.push(("StartupNotify", "true".into()));
+    let names: Vec<&str> = keys.iter().map(|(k, _)| *k).collect();
+    // (Version after Type, as the spec's examples have it)
+    keys.insert(1, ("Version", spec_version(&names).to_string()));
+    let mut entry = String::from("[Desktop Entry]\n");
+    for (key, value) in keys {
+        entry.push_str(&format!("{key}={value}\n"));
+    }
+    entry
+}
+
+/// The Desktop Entry Specification's version each key came in (the keys this file writes, and the newer ones it
+/// may: none is used before its version is the entry's).
+const KEYS_SINCE: &[(&str, &str)] = &[
+    ("Type", "1.0"),
+    ("Name", "1.0"),
+    ("Comment", "1.0"),
+    ("Exec", "1.0"),
+    ("Icon", "1.0"),
+    ("Terminal", "1.0"),
+    ("Categories", "1.0"),
+    ("MimeType", "1.0"),
+    ("StartupWMClass", "1.0"),
+    ("StartupNotify", "1.0"),
+    ("Keywords", "1.0"),
+    ("Actions", "1.1"),
+    ("DBusActivatable", "1.1"),
+    ("Implements", "1.1"),
+    ("PrefersNonDefaultGPU", "1.4"),
+    ("SingleMainWindow", "1.5"),
+];
+
+/// The lowest version of the specification that has all of `keys` (its `Version` key): an older
+/// desktop-file-validate refuses a version it doesn't know (Ubuntu 22.04's 0.26 knows 1.4, not 1.5), so the entry
+/// says no newer one than its keys need.
+fn spec_version(keys: &[&str]) -> &'static str {
+    let since = |key: &str| {
+        KEYS_SINCE.iter().find(|(k, _)| *k == key).map(|(_, v)| *v).unwrap_or_else(|| panic!("{key}: no version"))
+    };
+    let number = |v: &str| v.split_once('.').map(|(a, b)| (a.parse::<u32>().unwrap(), b.parse::<u32>().unwrap()));
+    keys.iter().map(|k| since(k)).max_by_key(|v| number(v)).unwrap_or("1.0")
 }
 
 /// The Exec key's program (quoted where it has what the spec reserves; `%` doubled).
@@ -153,6 +196,25 @@ pub(crate) mod tests {
         assert!(entry.contains("\nCategories=Development;GUIDesigner;\n"));
         assert!(entry.contains("\nStartupWMClass=dev.kompozr.showcase\n"));
         assert!(entry.contains("\nExec=showcase\n") && !entry.contains("MimeType"));
+    }
+
+    /// The entry's Version is the lowest its keys need (Ubuntu 22.04's desktop-file-validate 0.26 refused 1.5).
+    #[test]
+    fn the_desktop_entry_says_the_version_its_keys_need() {
+        let mut app = sample_app();
+        app.mime_types = vec!["image/png".into()];
+        for entry in [desktop_entry(&sample_app(), "showcase"), desktop_entry(&app, "showcase")] {
+            assert!(entry.starts_with("[Desktop Entry]\nType=Application\nVersion=1.0\nName="), "{entry}");
+            // (every key it writes has its version)
+            for line in entry.lines().skip(1) {
+                let key = line.split_once('=').unwrap().0;
+                assert!(key == "Version" || KEYS_SINCE.iter().any(|(k, _)| *k == key), "{key}");
+            }
+        }
+        assert_eq!(spec_version(&["Type", "Name"]), "1.0");
+        assert_eq!(spec_version(&["Type", "Actions"]), "1.1");
+        assert_eq!(spec_version(&["Type", "PrefersNonDefaultGPU", "Actions"]), "1.4");
+        assert_eq!(spec_version(&["SingleMainWindow", "PrefersNonDefaultGPU"]), "1.5");
     }
 
     #[test]

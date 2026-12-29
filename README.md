@@ -63,6 +63,22 @@ its format's version in its first record (`format <major>.<minor>`), and the too
 
 Each command's own help: `kompoz <command> --help`.
 
+**AppImage updates.** An app that publishes its AppImage on GitHub's releases names where its next versions are
+in its manifest, in the AppImage specification's update information:
+
+```toml
+[package.metadata.kompoz.linux]
+appimage_update = "gh-releases-zsync|owner|repo|latest|my-app-*-linux-x86_64.AppImage.zsync"
+```
+
+`kompoz package linux` embeds it in the AppImage (its `.upd_info` section) and writes
+`<package>-<version>-linux-<arch>.AppImage.zsync` beside it (appimagetool's own zsyncmake: nothing more to install).
+Publish both in the release: AppImageUpdate and the AppImage launchers then update the app with only the blocks
+that changed. `zsync|<URL>` and `pling-v1-zsync|<id>|<file>` are taken too; any other value is refused as the
+manifest is read, and a file pattern that doesn't match this AppImage's `.zsync` (another arch's) before anything
+is built. After packaging, the section is read back and must be the manifest's value, and the `.zsync` must be
+this AppImage's (its name, length and, with `--check`, its SHA-1).
+
 ## Compatibility metadata
 
 `kompoz doctor` and `kompoz add` read each KompozR package's metadata, as KompozR defines it (the tool uses
