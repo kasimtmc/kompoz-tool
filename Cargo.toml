@@ -22,7 +22,7 @@ toml_edit = "0.25"
 # repository at a revision of stage 20's; once they are, the first release of `kompoz-api-index` that has these
 # modules (one after 0.4.0). Built offline, the revision must be in cargo's Git cache already (a `[patch]` doesn't
 # spare it: cargo still reads the Git source it patches).
-kompoz-api-index = { git = "https://github.com/kasimtmc/KompozR", rev = "e04b27fc3980713eabd31a3f456304313841eef8" }
+kompoz-api-index = { git = "https://github.com/kasimtmc/KompozR", rev = "2c2876200937798ae288094bde3d2f967230e605" }
 
 [workspace.lints.clippy]
 # Closures read plainly as they are.

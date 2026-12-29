@@ -140,6 +140,7 @@ pub(crate) mod tests {
             mpv_codecs_left_out: Vec::new(),
             maintainer: None,
             android_manifest: None,
+            appimage_update: None,
         }
     }
 

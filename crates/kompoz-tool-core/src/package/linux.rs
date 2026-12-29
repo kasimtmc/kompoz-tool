@@ -18,6 +18,14 @@
 //!   ~/.cache/kompoz/appimage, pinned (appimagetool 1.9.1, the runtime of 2025-11-08: their releases' SHA-256
 //!   checked), so a build is the same on every machine. appimagetool runs extracted
 //!   (`APPIMAGE_EXTRACT_AND_RUN`): no FUSE needed to build (CI's containers have none).
+//!   An app whose manifest has `[package.metadata.kompoz.linux] appimage_update` (the AppImage specification's
+//!   update information: `gh-releases-zsync|<owner>|<repo>|latest|<file>.zsync`, `zsync|<URL>`,
+//!   `pling-v1-zsync|<id>|<file>.zsync`) gets it embedded (appimagetool's `--updateinformation`: the runtime's
+//!   `.upd_info` section) and `<package>-<version>-linux-<arch>.AppImage.zsync` beside the AppImage (made by the
+//!   zsyncmake appimagetool ships, run in --out), so AppImageUpdate and the launchers update it from the release
+//!   with only the blocks that changed. A pattern naming another AppImage's `.zsync` (another arch's, another
+//!   package's) stops packaging before the build; after it the section is read back and must be the manifest's,
+//!   and the `.zsync` must be this AppImage's (its name and length; with `--check` its SHA-1 too).
 //! - `<package>-<version>-linux-<arch>.flatpak`: a Flatpak manifest (JSON: flatpak-builder reads it as YAML's
 //!   equal) installing the layout into /app on org.freedesktop.Platform 26.08, built by flatpak-builder into a
 //!   repository and exported as a single-file bundle (`flatpak build-bundle`; `flatpak install --user <file>`).
@@ -265,6 +273,14 @@ pub(crate) fn run(root: &Path, app: &App, o: &Options, out: &Path) -> Result<Vec
         return Err(format!("{}: no icon (icons/*.png, or [package.metadata.kompoz] icons)", app.package));
     }
     let (target, arch) = target_of(o)?;
+    let top = format!("{}-{}-linux-{arch}", app.package, app.version);
+    // (the AppImage's update information finds this AppImage's .zsync: said before anything is built)
+    if o.appimage
+        && let Some(info) = &app.appimage_update
+    {
+        let pattern = format!("{}-*-linux-{arch}.AppImage.zsync", app.package);
+        finds_zsync(info, &format!("{top}.AppImage.zsync"), &pattern)?;
+    }
     // (the host's own build: --target only where asked, so the program is the one `cargo build` makes)
     let program = super::build_program(app, o, o.target.as_deref())?;
     let manifest = Some(app.manifest.as_path());
@@ -331,7 +347,6 @@ pub(crate) fn run(root: &Path, app: &App, o: &Options, out: &Path) -> Result<Vec
     let mut made = Vec::new();
 
     // The archive.
-    let top = format!("{}-{}-linux-{arch}", app.package, app.version);
     let tree = staging.join("tree");
     lay_out(root, app, &program, &target, &tree)?;
     let debug = matches!(o.profile.as_str(), "dev" | "test");
@@ -360,9 +375,11 @@ pub(crate) fn run(root: &Path, app: &App, o: &Options, out: &Path) -> Result<Vec
     let mut appimage = None;
     if o.appimage {
         let path = out.join(format!("{top}.AppImage"));
-        make_appimage(app, &shipped_tree, libmpv.as_deref(), &layout, &staging.join("AppDir"), &arch, &path)?;
+        let zsync =
+            make_appimage(app, &shipped_tree, libmpv.as_deref(), &layout, &staging.join("AppDir"), &arch, &path)?;
         made.push(path.clone());
-        appimage = Some(path);
+        made.extend(zsync.clone());
+        appimage = Some((path, zsync));
     }
 
     // The Flatpak.
@@ -433,7 +450,11 @@ pub(crate) fn run(root: &Path, app: &App, o: &Options, out: &Path) -> Result<Vec
         std::fs::create_dir_all(&unpacked).map_err(|e| format!("{}: {e}", unpacked.display()))?;
         run_checked(Command::new("tar").arg("-xzf").arg(&tar_gz).arg("-C").arg(&unpacked))?;
         super::run_headless(&unpacked.join(&top).join("bin").join(&app.bin), &[], &checks.join("tar-run"))?;
-        if let Some(appimage) = &appimage {
+        if let Some((appimage, zsync)) = &appimage {
+            if let Some(zsync) = zsync {
+                check_zsync(appimage, zsync, true)?;
+                println!("package: {}: the AppImage's (its SHA-1)", zsync.display());
+            }
             // (without FUSE, as CI's runners and containers are: the runtime extracts itself and runs that)
             let fuse = Path::new("/dev/fuse").exists()
                 && (on_path("fusermount3").is_some() || on_path("fusermount").is_some());
@@ -637,7 +658,120 @@ fn pinned(list: &[(&str, &'static str)], arch: &str) -> Result<&'static str, Str
     list.iter().find(|(a, _)| *a == arch).map(|(_, sha)| *sha).ok_or_else(|| format!("no AppImage tools for {arch}"))
 }
 
-/// The AppDir of the layout at `dir` (with libmpv where the app plays with it), made into `out` by appimagetool.
+/// Whether `info`, the app's AppImage update information (the manifest standard's, checked as it was read), finds
+/// the `.zsync` file named `zsync`, this AppImage's: gh-releases-zsync's and pling-v1-zsync's file pattern (`*` any
+/// text, `?` one character, as AppImageUpdate matches it) must match it, or the AppImage would update itself from
+/// another one's (another arch's, another package's). A zsync URL is the publisher's to serve. `hint`: the pattern
+/// the error suggests.
+fn finds_zsync(info: &str, zsync: &str, hint: &str) -> Result<(), String> {
+    let fields: Vec<&str> = info.split('|').collect();
+    let pattern = match fields[..] {
+        ["gh-releases-zsync", _, _, _, file] | ["pling-v1-zsync", _, file] => file,
+        _ => return Ok(()),
+    };
+    if matches_pattern(pattern.as_bytes(), zsync.as_bytes()) {
+        Ok(())
+    } else {
+        Err(format!(
+            "[package.metadata.kompoz.linux] appimage_update = {info:?}: its file {pattern:?} doesn't match this \
+             AppImage's .zsync, {zsync}: the AppImage would update itself from another one (its file: {hint:?})"
+        ))
+    }
+}
+
+/// A shell-like pattern of `*` (any text) and `?` (one character) matched against the whole of `text`.
+fn matches_pattern(pattern: &[u8], text: &[u8]) -> bool {
+    match pattern.split_first() {
+        None => text.is_empty(),
+        Some((b'*', rest)) => (0..=text.len()).any(|i| matches_pattern(rest, &text[i..])),
+        Some((b'?', rest)) => !text.is_empty() && matches_pattern(rest, &text[1..]),
+        Some((c, rest)) => text.first() == Some(c) && matches_pattern(rest, &text[1..]),
+    }
+}
+
+/// The contents of the ELF section `name` of the file at `path` (ELF64, little-endian: x86_64's and aarch64's; an
+/// AppImage's is its runtime's), read up to its section headers only; none where it hasn't the section.
+fn elf_section(path: &Path, name: &str) -> Result<Option<Vec<u8>>, String> {
+    use std::io::Read;
+    let what = |e: std::io::Error| format!("{}: {e}", path.display());
+    let mut file = std::fs::File::open(path).map_err(what)?;
+    let mut header = [0u8; 64];
+    file.read_exact(&mut header).map_err(what)?;
+    if header[..4] != *b"\x7fELF" || header[4] != 2 || header[5] != 1 {
+        return Err(format!("{}: not a 64-bit little-endian ELF file", path.display()));
+    }
+    let u16_at = |b: &[u8], o: usize| b.get(o..o + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize);
+    let u32_at = |b: &[u8], o: usize| b.get(o..o + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()) as usize);
+    let u64_at = |b: &[u8], o: usize| b.get(o..o + 8).map(|b| u64::from_le_bytes(b.try_into().unwrap()) as usize);
+    let bad = || format!("{}: a broken ELF file", path.display());
+    let (shoff, shentsize, shnum, shstrndx) = (
+        u64_at(&header, 0x28).ok_or_else(bad)?,
+        u16_at(&header, 0x3a).ok_or_else(bad)?,
+        u16_at(&header, 0x3c).ok_or_else(bad)?,
+        u16_at(&header, 0x3e).ok_or_else(bad)?,
+    );
+    let end = shoff.checked_add(shentsize * shnum).ok_or_else(bad)?;
+    let mut bytes = header.to_vec();
+    file.take((end.saturating_sub(64)) as u64).read_to_end(&mut bytes).map_err(what)?;
+    // (each section: its name's offset in the names' section, its offset, its size)
+    let section = |i: usize| -> Option<(usize, usize, usize)> {
+        let h = shoff + i * shentsize;
+        Some((u32_at(&bytes, h)?, u64_at(&bytes, h + 0x18)?, u64_at(&bytes, h + 0x20)?))
+    };
+    let (_, names, names_size) = section(shstrndx).ok_or_else(bad)?;
+    let names = bytes.get(names..names + names_size).ok_or_else(bad)?;
+    for i in 0..shnum {
+        let (at, offset, size) = section(i).ok_or_else(bad)?;
+        let rest = names.get(at..).ok_or_else(bad)?;
+        if rest.split(|b| *b == 0).next() == Some(name.as_bytes()) {
+            return Ok(Some(bytes.get(offset..offset + size).ok_or_else(bad)?.to_vec()));
+        }
+    }
+    Ok(None)
+}
+
+/// The update information the AppImage at `path` carries (its `.upd_info` section up to its NUL; empty: none).
+fn update_information(path: &Path) -> Result<String, String> {
+    let section = elf_section(path, ".upd_info")?
+        .ok_or_else(|| format!("{}: no .upd_info section (not a type 2 AppImage)", path.display()))?;
+    let text = section.split(|b| *b == 0).next().unwrap_or_default();
+    Ok(String::from_utf8_lossy(text).into_owned())
+}
+
+/// The `.zsync` file at `zsync` checked to be the AppImage's at `appimage`: not empty, its header's `Filename` the
+/// AppImage's name, its `Length` the AppImage's size and (`sha1`) its `SHA-1` the AppImage's.
+fn check_zsync(appimage: &Path, zsync: &Path, sha1: bool) -> Result<(), String> {
+    let text = std::fs::read(zsync).map_err(|e| format!("{}: {e} (the AppImage's .zsync)", zsync.display()))?;
+    let end =
+        text.windows(2).position(|w| w == b"\n\n").ok_or_else(|| format!("{}: no zsync header", zsync.display()))?;
+    let header = String::from_utf8_lossy(&text[..end]);
+    let field = |key: &str| header.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix(": ")).unwrap_or_default();
+    let name = appimage.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+    let size = std::fs::metadata(appimage).map_err(|e| format!("{}: {e}", appimage.display()))?.len();
+    let wrong = |what: &str, is: &str, wanted: &str| {
+        Err(format!("{}: its {what} is {is:?}, not the AppImage's {wanted:?}", zsync.display()))
+    };
+    if !header.starts_with("zsync: ") {
+        return Err(format!("{}: not a zsync file", zsync.display()));
+    }
+    if field("Filename") != name {
+        return wrong("Filename", field("Filename"), name);
+    }
+    if field("Length") != size.to_string() {
+        return wrong("Length", field("Length"), &size.to_string());
+    }
+    if sha1 {
+        let bytes = std::fs::read(appimage).map_err(|e| format!("{}: {e}", appimage.display()))?;
+        let digest: String = crate::android::crypto::sha1(&bytes).iter().map(|b| format!("{b:02x}")).collect();
+        if field("SHA-1") != digest {
+            return wrong("SHA-1", field("SHA-1"), &digest);
+        }
+    }
+    Ok(())
+}
+
+/// The AppDir of the layout at `dir` (with libmpv where the app plays with it), made into `out` by appimagetool;
+/// with the app's update information, `out`'s `.zsync` beside it (returned).
 fn make_appimage(
     app: &App,
     tree: &Path,
@@ -646,7 +780,7 @@ fn make_appimage(
     dir: &Path,
     arch: &str,
     out: &Path,
-) -> Result<(), String> {
+) -> Result<Option<PathBuf>, String> {
     let host_arch = std::env::consts::ARCH;
     let cache = super::cache_dir().join("appimage");
     let tool = super::download_pinned(
@@ -697,21 +831,51 @@ fn make_appimage(
     let icon = app.largest_icon().ok_or("no icon")?;
     copy(&icon.path, &dir.join(format!("{}.png", app.id)))?;
     symlink(&format!("{}.png", app.id), &dir.join(".DirIcon"))?;
-    let _ = std::fs::remove_file(out);
-    run_checked(
-        Command::new(&tool)
-            .env("APPIMAGE_EXTRACT_AND_RUN", "1")
-            .env("ARCH", arch)
-            // (its own extracted copy in a folder of its own, not the current one's)
-            .env("TMPDIR", dir.parent().unwrap_or(dir))
-            // (the AppStream metadata was validated already (`validate`: its errors fail, its warnings shown);
-            // appimagetool's own check would fail on a warning too, an app without a homepage, say)
-            .arg("--no-appstream")
-            .arg("--runtime-file")
-            .arg(&runtime)
-            .arg(dir)
-            .arg(out),
-    )
+    // (absolute: appimagetool runs in the AppImage's folder, where it writes the .zsync)
+    let absolute = |p: &Path| std::path::absolute(p).map_err(|e| format!("{}: {e}", p.display()));
+    let (dir, out, runtime) = (absolute(dir)?, absolute(out)?, absolute(&runtime)?);
+    let folder = out.parent().ok_or("the AppImage has no folder")?;
+    let zsync = folder.join(format!("{}.zsync", out.file_name().and_then(|n| n.to_str()).unwrap_or_default()));
+    let _ = std::fs::remove_file(&out);
+    // (an earlier build's, which a release would ship beside an AppImage it isn't of)
+    let _ = std::fs::remove_file(&zsync);
+    let mut command = Command::new(&tool);
+    command
+        .current_dir(folder)
+        .env("APPIMAGE_EXTRACT_AND_RUN", "1")
+        .env("ARCH", arch)
+        // (its own extracted copy in a folder of its own, not the current one's)
+        .env("TMPDIR", dir.parent().unwrap_or(dir.as_path()))
+        // (the AppStream metadata was validated already (`validate`: its errors fail, its warnings shown);
+        // appimagetool's own check would fail on a warning too, an app without a homepage, say)
+        .arg("--no-appstream")
+        .arg("--runtime-file")
+        .arg(&runtime);
+    // (appimagetool embeds it and runs zsyncmake, which its AppImage ships and puts on its PATH, in its current
+    // folder: `<AppImage>.zsync` there, its URL the AppImage's name, beside it)
+    if let Some(info) = &app.appimage_update {
+        command.arg("--updateinformation").arg(info);
+    }
+    run_checked(command.arg(&dir).arg(&out))?;
+    let embedded = update_information(&out)?;
+    let wanted = app.appimage_update.as_deref().unwrap_or_default();
+    if embedded != wanted {
+        return Err(format!(
+            "{}: its update information (.upd_info) is {embedded:?}, not the manifest's {wanted:?}",
+            out.display()
+        ));
+    }
+    let Some(info) = &app.appimage_update else { return Ok(None) };
+    if std::fs::metadata(&zsync).map(|m| m.len()).unwrap_or(0) == 0 {
+        return Err(format!(
+            "{}: appimagetool made no .zsync of the AppImage (its zsyncmake), which its update information \
+             {info:?} needs",
+            zsync.display()
+        ));
+    }
+    check_zsync(&out, &zsync, false)?;
+    println!("package: the AppImage's update information: {info}; its .zsync: {}", zsync.display());
+    Ok(Some(zsync))
 }
 
 /// The prebuilt package that has libmpv (kompoz-mpv's system library loaded as `libmpv.so.2`: its `shipped`), where
@@ -1103,6 +1267,164 @@ mod tests {
         assert!(launcher.contains("GST_PLUGIN_SCANNER_1_0") && launcher.contains("$p/gstreamer-core/lib"));
         assert!(launcher.ends_with(&format!("exec \"$here/../lib/{}/{}\" \"$@\"\n", app.package, app.bin)));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn the_update_information_finds_this_appimages_zsync() {
+        let zsync = "raf-1.2.0-linux-x86_64.AppImage.zsync";
+        let hint = "raf-*-linux-x86_64.AppImage.zsync";
+        for info in [
+            "gh-releases-zsync|kasimtmc|Raf|latest|raf-*-linux-x86_64.AppImage.zsync",
+            "gh-releases-zsync|kasimtmc|Raf|latest|raf-?.?.?-linux-*.AppImage.zsync",
+            "gh-releases-zsync|kasimtmc|Raf|v1.2.0|raf-1.2.0-linux-x86_64.AppImage.zsync",
+            "pling-v1-zsync|1234|raf-*.zsync",
+            // (a URL: the publisher's to serve)
+            "zsync|https://example.com/raf/latest.zsync",
+        ] {
+            assert_eq!(finds_zsync(info, zsync, hint), Ok(()), "{info}");
+        }
+        for info in [
+            "gh-releases-zsync|kasimtmc|Raf|latest|raf-*-linux-aarch64.AppImage.zsync",
+            "gh-releases-zsync|kasimtmc|Raf|latest|sergi-*-linux-x86_64.AppImage.zsync",
+            "gh-releases-zsync|kasimtmc|Raf|latest|raf-*-linux-x86_64.AppImage",
+            "pling-v1-zsync|1234|raf-?-linux-x86_64.AppImage.zsync",
+        ] {
+            let e = finds_zsync(info, zsync, hint).unwrap_err();
+            assert!(e.contains("doesn't match this AppImage's .zsync") && e.ends_with(&format!("{hint:?})")), "{e}");
+        }
+        assert!(matches_pattern(b"*", b"") && matches_pattern(b"a*b*c", b"aXbYc") && !matches_pattern(b"a*b", b"ab_"));
+    }
+
+    /// An ELF64 file of the sections given (a null one first, the names' last), as an AppImage's runtime has them.
+    fn elf_with(sections: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut names = vec![0u8];
+        let mut name_at = Vec::new();
+        for (name, _) in sections.iter().map(|(n, d)| (*n, *d)).chain([(".shstrtab", &[][..])]) {
+            name_at.push(names.len());
+            names.extend(name.as_bytes());
+            names.push(0);
+        }
+        let mut bytes = vec![0u8; 64];
+        bytes[..6].copy_from_slice(b"\x7fELF\x02\x01");
+        let mut placed = Vec::new();
+        for (_, data) in sections {
+            placed.push((bytes.len(), data.len()));
+            bytes.extend(*data);
+        }
+        placed.push((bytes.len(), names.len()));
+        bytes.extend(&names);
+        let shoff = bytes.len();
+        bytes.extend([0u8; 64]);
+        for (i, (offset, size)) in placed.iter().enumerate() {
+            let mut h = [0u8; 64];
+            h[..4].copy_from_slice(&(name_at[i] as u32).to_le_bytes());
+            h[0x18..0x20].copy_from_slice(&(*offset as u64).to_le_bytes());
+            h[0x20..0x28].copy_from_slice(&(*size as u64).to_le_bytes());
+            bytes.extend(h);
+        }
+        bytes[0x28..0x30].copy_from_slice(&(shoff as u64).to_le_bytes());
+        bytes[0x3a..0x3c].copy_from_slice(&64u16.to_le_bytes());
+        bytes[0x3c..0x3e].copy_from_slice(&(placed.len() as u16 + 1).to_le_bytes());
+        bytes[0x3e..0x40].copy_from_slice(&(placed.len() as u16).to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn an_appimages_update_information_and_zsync_are_read_back() {
+        let dir = std::env::temp_dir().join(format!("kompoz-upd-info-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let info = b"gh-releases-zsync|kasimtmc|Raf|latest|raf-*-linux-x86_64.AppImage.zsync";
+        let mut section = info.to_vec();
+        section.resize(1024, 0);
+        let appimage = dir.join("raf-1.2.0-linux-x86_64.AppImage");
+        let mut bytes = elf_with(&[(".text", b"runtime"), (".upd_info", &section), (".digest_md5", &[0; 16])]);
+        bytes.extend(b"the image after the runtime");
+        std::fs::write(&appimage, &bytes).unwrap();
+        assert_eq!(update_information(&appimage).unwrap().as_bytes(), info);
+        assert_eq!(elf_section(&appimage, ".sha256_sig").unwrap(), None);
+        std::fs::write(appimage.with_extension("none"), elf_with(&[(".upd_info", &[0; 1024])])).unwrap();
+        assert_eq!(update_information(&appimage.with_extension("none")).unwrap(), "");
+        std::fs::write(dir.join("text"), "not an AppImage").unwrap();
+        assert!(update_information(&dir.join("text")).is_err());
+        std::fs::write(dir.join("other"), elf_with(&[(".text", b"x")])).unwrap();
+        assert!(update_information(&dir.join("other")).unwrap_err().contains("no .upd_info section"));
+
+        // Its .zsync: zsyncmake's header, then the checksums.
+        let sha1: String = crate::android::crypto::sha1(&bytes).iter().map(|b| format!("{b:02x}")).collect();
+        let zsync = dir.join("raf-1.2.0-linux-x86_64.AppImage.zsync");
+        let header = |name: &str, length: usize, sha1: &str| {
+            format!(
+                "zsync: 0.6.2\nFilename: {name}\nMTime: Tue, 29 Dec 2026 00:49:01 +0000\nBlocksize: 2048\n\
+                 Length: {length}\nHash-Lengths: 2,2,5\nURL: {name}\nSHA-1: {sha1}\n\n\x01\x02"
+            )
+        };
+        let name = "raf-1.2.0-linux-x86_64.AppImage";
+        std::fs::write(&zsync, header(name, bytes.len(), &sha1)).unwrap();
+        assert_eq!(check_zsync(&appimage, &zsync, true), Ok(()));
+        for (wrong, what) in [
+            (header("raf-1.1.0-linux-x86_64.AppImage", bytes.len(), &sha1), "its Filename"),
+            (header(name, bytes.len() + 1, &sha1), "its Length"),
+            (header(name, bytes.len(), &"0".repeat(40)), "its SHA-1"),
+            (String::new(), "no zsync header"),
+            ("Filename: x\n\n".into(), "not a zsync file"),
+        ] {
+            std::fs::write(&zsync, wrong).unwrap();
+            let e = check_zsync(&appimage, &zsync, true).unwrap_err();
+            assert!(e.contains(what), "{e}");
+        }
+        // (its SHA-1 only with --check: the rest every time)
+        std::fs::write(&zsync, header(name, bytes.len(), &"0".repeat(40))).unwrap();
+        assert_eq!(check_zsync(&appimage, &zsync, false), Ok(()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An AppImage made for real with update information: the cached appimagetool and runtime (a test downloads
+    /// nothing: not run where `kompoz package linux` hasn't cached them), an AppDir of a program that is a script.
+    #[test]
+    fn an_appimage_is_made_with_its_update_information_and_zsync() {
+        let host = std::env::consts::ARCH;
+        let cache = crate::package::cache_dir().join("appimage");
+        let cached = [format!("appimagetool-{APPIMAGETOOL}-{host}.AppImage"), format!("runtime-{RUNTIME}-{host}")];
+        if !cached.iter().all(|f| cache.join(f).is_file()) || !cfg!(target_os = "linux") {
+            eprintln!(
+                "appimagetool {APPIMAGETOOL} and runtime {RUNTIME} aren't cached in {}: not run",
+                cache.display()
+            );
+            return;
+        }
+        // (in the target directory: appimagetool extracts itself beside the AppDir, and /tmp may be memory)
+        let place = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/tmp")
+            .join(format!("kompoz-appimage-update-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&place);
+        let tree = place.join("tree");
+        let mut app = sample_app();
+        let picture = kompoz_api_index::png::Picture { width: 64, height: 64, rgba: vec![255; 64 * 64 * 4] };
+        std::fs::create_dir_all(&tree).unwrap();
+        std::fs::write(place.join("icon-64.png"), kompoz_api_index::png::encode(&picture)).unwrap();
+        app.icons = vec![crate::package::app::Icon { size: 64, path: place.join("icon-64.png") }];
+        write_file(&tree.join("lib/showcase/showcase"), b"#!/bin/sh\necho showcase\n", 0o755).unwrap();
+        write_file(&tree.join("share/metainfo/dev.kompozr.showcase.metainfo.xml"), b"<component/>", 0o644).unwrap();
+        let info = format!("gh-releases-zsync|kasimtmc|KompozR|latest|showcase-*-linux-{host}.AppImage.zsync");
+        app.appimage_update = Some(info.clone());
+        let out = place.join("out/showcase-0.1.0-linux-x86_64.AppImage".replace("x86_64", host));
+        std::fs::create_dir_all(out.parent().unwrap()).unwrap();
+        let zsync = make_appimage(&app, &tree, None, &[], &place.join("AppDir"), host, &out).unwrap().unwrap();
+        assert_eq!(zsync, out.with_extension("AppImage.zsync"));
+        assert_eq!(update_information(&out).unwrap(), info);
+        check_zsync(&out, &zsync, true).unwrap();
+        // (its URL the AppImage's name: beside it in the release)
+        let bytes = std::fs::read(&zsync).unwrap();
+        let header = String::from_utf8_lossy(&bytes[..bytes.windows(2).position(|w| w == b"\n\n").unwrap()]);
+        let name = out.file_name().unwrap().to_string_lossy();
+        assert!(header.lines().any(|l| l == format!("URL: {name}")), "{header}");
+        // Without it: none embedded, and an earlier build's .zsync isn't left beside the AppImage.
+        app.appimage_update = None;
+        assert_eq!(make_appimage(&app, &tree, None, &[], &place.join("AppDir"), host, &out), Ok(None));
+        assert_eq!(update_information(&out).unwrap(), "");
+        assert!(!zsync.exists());
+        let _ = std::fs::remove_dir_all(&place);
     }
 
     #[test]

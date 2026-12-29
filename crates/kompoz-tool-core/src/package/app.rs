@@ -26,6 +26,11 @@
 //!                                    # package still depend on the system's libmpv
 //! maintainer = "Name <mail@example.com>"  # the deb's and rpm's packager (default: the crate's first author with
 //!                                    # an address, else the developer: Debian's tools want an address)
+//!
+//! [package.metadata.kompoz.linux]
+//! # the AppImage's update information (the AppImage specification's: gh-releases-zsync, zsync, pling-v1-zsync):
+//! # embedded in it, its .zsync written beside it, so AppImageUpdate updates it from the release (linux.rs)
+//! appimage_update = "gh-releases-zsync|someone|my-app|latest|my-app-*-linux-x86_64.AppImage.zsync"
 //! ```
 //!
 //! The same table is what `kompoz new` writes, so a new app packages as KompozR's showcase does. The running app
@@ -92,6 +97,8 @@ pub(crate) struct App {
     pub maintainer: Option<String>,
     /// (stage 20) Its own part of its Android manifest that its table says (`<queries>`; none: nothing).
     pub android_manifest: Option<String>,
+    /// (stage 20) The AppImage's update information (`linux.appimage_update`; none: it has none, no `.zsync`).
+    pub appimage_update: Option<String>,
 }
 
 /// What the desktop gives the program as it opens files with it: the desktop entry's Exec field code (nothing, the
@@ -266,6 +273,7 @@ fn from_metadata(p: &Json, target_dir: PathBuf, in_kompozr: bool, bin: Option<&s
         mpv,
         mpv_codecs_left_out: kompoz.mpv_codecs_left_out.clone(),
         android_manifest: kompoz.android_manifest(),
+        appimage_update: kompoz.linux_appimage_update.clone(),
         maintainer: kompoz
             .maintainer
             .clone()
@@ -393,6 +401,15 @@ mod tests {
         let bad = without.replace("\"vvc\", ", "\"H.265\", ");
         let e = from_metadata(&json::parse(&bad).unwrap(), dir.join("target"), false, None).unwrap_err();
         assert!(e.contains("isn't a codec's name"), "{e}");
+        // The AppImage's update information: the manifest standard's forms only.
+        assert_eq!(app.appimage_update, None);
+        let info = "gh-releases-zsync|someone|my-app|latest|my-app-*-linux-x86_64.AppImage.zsync";
+        let updated = text.replace("\"mpv\": false", &format!("\"linux\": {{\"appimage_update\": \"{info}\"}}"));
+        let app = from_metadata(&json::parse(&updated).unwrap(), dir.join("target"), false, None).unwrap();
+        assert_eq!(app.appimage_update.as_deref(), Some(info));
+        let bad = updated.replace("|latest|", "|");
+        let e = from_metadata(&json::parse(&bad).unwrap(), dir.join("target"), false, None).unwrap_err();
+        assert!(e.starts_with("my-app: `linux.appimage_update` = ") && e.contains("five fields"), "{e}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
