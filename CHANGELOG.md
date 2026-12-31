@@ -165,7 +165,8 @@ runs this tool.
   the tool's, no binutils) and must be the manifest's, and the `.zsync` must be this AppImage's (its Filename and
   Length; with `--check` its SHA-1). An earlier build's `.zsync` is removed, so a release can't ship a stale one.
 - Signed releases (KompozR's updater library: kompoz-api-index, kompoz-crypto and kompoz-archive pinned at KompozR
-  updater 6a7c31b2):
+  updater c75d0a3f, kompoz-api-index with its `crypto` feature, which the bridges' index and sources' hash and the
+  signify public key's reader are behind there):
   - `kompoz package` writes `SHA256SUMS` (`sha256sum`'s format, sorted by name) in its output folder, merged: the
     lines of the files it made replaced or added, the others kept while their files are there. With
     `KOMPOZ_SIGNING_KEY` (signify's unencrypted secret key, its file's text or its base64 line) it writes

@@ -32,8 +32,8 @@ dependencies = [
 
 [[package]]
 name = "kompoz-api-index"
-version = "0.5.0"
-source = "git+https://github.com/kasimtmc/KompozR?rev=6a7c31b268757907127ff32e64dbee7d215a9d82#6a7c31b268757907127ff32e64dbee7d215a9d82"
+version = "0.6.0"
+source = "git+https://github.com/kasimtmc/KompozR?rev=c75d0a3f63452fe76927b4e7bebbcfef41c3da96#c75d0a3f63452fe76927b4e7bebbcfef41c3da96"
 dependencies = [
  "kompoz-archive",
  "kompoz-crypto",
@@ -42,16 +42,16 @@ dependencies = [
 
 [[package]]
 name = "kompoz-archive"
-version = "0.5.0"
-source = "git+https://github.com/kasimtmc/KompozR?rev=6a7c31b268757907127ff32e64dbee7d215a9d82#6a7c31b268757907127ff32e64dbee7d215a9d82"
+version = "0.6.0"
+source = "git+https://github.com/kasimtmc/KompozR?rev=c75d0a3f63452fe76927b4e7bebbcfef41c3da96#c75d0a3f63452fe76927b4e7bebbcfef41c3da96"
 dependencies = [
  "miniz_oxide",
 ]
 
 [[package]]
 name = "kompoz-crypto"
-version = "0.5.0"
-source = "git+https://github.com/kasimtmc/KompozR?rev=6a7c31b268757907127ff32e64dbee7d215a9d82#6a7c31b268757907127ff32e64dbee7d215a9d82"
+version = "0.6.0"
+source = "git+https://github.com/kasimtmc/KompozR?rev=c75d0a3f63452fe76927b4e7bebbcfef41c3da96#c75d0a3f63452fe76927b4e7bebbcfef41c3da96"
 
 [[package]]
 name = "kompoz-tool"

@@ -21,14 +21,15 @@ toml_edit = "0.25"
 # THE "PUBLISHED OR NOT" SWITCH (as `framework::PUBLISHED`): until KompozR's crates are on crates.io, its Git
 # repository at a revision of stage 20's; once they are, the first release of `kompoz-api-index` that has these
 # modules (one after 0.4.0). Built offline, the revision must be in cargo's Git cache already (a `[patch]` doesn't
-# spare it: cargo still reads the Git source it patches).
-kompoz-api-index = { git = "https://github.com/kasimtmc/KompozR", rev = "6a7c31b268757907127ff32e64dbee7d215a9d82" }
+# spare it: cargo still reads the Git source it patches). Its `crypto` feature: the bridges' index and sources' hash
+# and `manifest::signify_public_key` (`kompoz keys`) are behind it (kompoz-crypto's SHA-256 and signify).
+kompoz-api-index = { git = "https://github.com/kasimtmc/KompozR", rev = "c75d0a3f63452fe76927b4e7bebbcfef41c3da96", features = ["crypto"] }
 # KompozR's own cryptography (SHA-256; with `sign` Ed25519 signing and signify's formats: SHA256SUMS signed by
 # `kompoz package` and `kompoz release sign`, `kompoz keys generate`) and archives (with `write` the packages'
 # reproducible zip and tar.gz writers; the zip reader the APKs are read with), core crates of KompozR's with no
 # dependency on a build tool's: the same revision as kompoz-api-index's, which uses them too.
-kompoz-crypto = { git = "https://github.com/kasimtmc/KompozR", rev = "6a7c31b268757907127ff32e64dbee7d215a9d82", features = ["sign"] }
-kompoz-archive = { git = "https://github.com/kasimtmc/KompozR", rev = "6a7c31b268757907127ff32e64dbee7d215a9d82", features = ["write"] }
+kompoz-crypto = { git = "https://github.com/kasimtmc/KompozR", rev = "c75d0a3f63452fe76927b4e7bebbcfef41c3da96", features = ["sign"] }
+kompoz-archive = { git = "https://github.com/kasimtmc/KompozR", rev = "c75d0a3f63452fe76927b4e7bebbcfef41c3da96", features = ["write"] }
 
 [workspace.lints.clippy]
 # Closures read plainly as they are.
