@@ -204,6 +204,36 @@ runs this tool.
 - The desktop entry's `Version` is the lowest Desktop Entry Specification version its keys need (1.0 for the
   keys written today), no longer 1.5: Ubuntu 22.04's desktop-file-validate 0.26 refused 1.5 ("not a known
   version"), which stopped `kompoz package linux` there.
+- (KompozR 0.7.0, stage 21) The Linux packages install the manifest's privileged helpers and D-Bus services:
+  `linux.privileged_helpers`' programs (the package's program of each name, built and stripped as the app's, else
+  a file of that name beside the manifest) at `<prefix>/libexec/<id>/<name>` in the .deb, .rpm and .tar.gz and at
+  `/usr/lib/<id>/<name>` in the AUR package (Arch has no libexec), with one polkit policy,
+  `share/polkit-1/actions/<id>.policy`, of an action each (kompoz-api-index's `App::polkit_policy` and
+  `polkit_policy_in`) and the authentication prompt's (which is now named `<id>.policy` too, the manifest
+  standard's); `linux.dbus_services`' service files, `share/dbus-1/services/<id>.<last part>.service`
+  (`manifest::dbus_service_file`), starting `<prefix>/bin/<program>`. The .tar.gz's are made for `/usr/local`
+  (its README says how to install them, and the `sed` line for `~/.local`); the AUR package installs its own made
+  for /usr in their place, each a source with its digest. The Flatpak exports a service file of each name of its
+  own id and owns the others (`--own-name`); it and the AppImage have no helper (nothing in a sandbox runs as root;
+  polkit reads no policy from inside an AppImage) and the AppImage no service file, as packaging says. The .deb
+  recommends `pkexec | policykit-1`, the .rpm `polkit`, the AUR package lists it as optional, where the app has
+  the privileged library.
+- (stage 21) The Flatpak's permissions of the stage 21 libraries: `--socket=pulseaudio` with `audio`, `media` or
+  `mpv` (kompoz-audio's PulseAudio output and devices, the players' sound: without it a Flatpak had no sound),
+  `--system-talk-name=org.freedesktop.UDisks2`, `--filesystem=/run/media` and `--filesystem=/media` with
+  `storage-volumes`, `--own-name=org.freedesktop.FileManager1` with `file-manager-service`. The portals' libraries
+  (open with, wallpaper, wake lock, icon theme) ask for nothing.
+- (stage 21) `kompoz package android --check` checks the merged manifest's `<queries>` for the app's
+  `android.queries.intents` and `providers` too (KompozR's `App::android_manifest` writes them, with Gradle and
+  without it), and `kompoz new --android`'s settings write them: the showcase's Gradle copy follows KompozR
+  0.7.0's (its queries' intents and providers; the media session's Android Auto part with Media3's session).
+- `kompoz new --library`: the library's `core` is its KompozR's core, read from a checkout's tested set
+  (`kompoz-set.txt`'s `core`), not `kompoz`'s version: from KompozR 0.7.0 `kompoz`'s version is the set's own
+  number. A crates.io version or a tag of 0.7.0 or later whose set the tool doesn't know is refused with what to do
+  (a checkout, or the set's `core` by hand). The template's comment says so.
+- KompozR's crates pinned at KompozR rel07-toolpin 52b38085 (its updater branch, KompozR 0.7.0's, with
+  `App::polkit_policy_in` and the privileged library's `helper_path` of the tool's layout); kompoz-archive's formats
+  are features of their own there, the tool's zip, tar and gzip.
 - `kompoz-tool-core`: all of the above as a Rust API, for editor plugins and developer tools. Its `libraries`
   module is `kompoz-api-index`'s and its `sha256` module kompoz-crypto's, re-exported (`libraries::Table::parse`
   takes the file's name and the mode; `libraries::TABLE` is `libraries::PATH`), and `android::bridges::Bridges` is

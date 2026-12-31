@@ -164,6 +164,36 @@ public_key = "RWQ…"   # `kompoz keys generate`'in ya da signify'ın kendisinin
 ve bağlantı): güncelleyici tar kurulumunu buna göre değiştirir, eski sürümde olup yenisinde olmayanları siler.
 `--check` listeyi sistemin tar'ının açtıklarıyla karşılaştırır.
 
+**Ayrıcalıklı yardımcılar ve D-Bus hizmetleri (KompozR 0.7.0, aşama 21).** Manifestteki
+`[[package.metadata.kompoz.linux.privileged_helpers]]` (her biri bir `name`, bir `message`, bir `allow`) ve
+`[package.metadata.kompoz.linux] dbus_services` Linux paketlerine girer:
+
+| Paket | Ayrıcalıklı yardımcılar | D-Bus hizmet dosyaları |
+|---|---|---|
+| .deb, .rpm | `/usr/libexec/<kimlik>/<ad>` (0755) ve tek bir polkit ilkesi, `/usr/share/polkit-1/actions/<kimlik>.policy`: her biri için bir `<kimlik>.<ad>` eylemi (kompoz-api-index'in `App::polkit_policy` işlevi), pkexec o programı çalıştırır; uygulamanın kimlik doğrulama istemi varsa onun eylemi de | her ad için `/usr/share/dbus-1/services/<kimlik>.<son parça>.service` (`manifest::dbus_service_file`), `Exec=/usr/bin/<program>` |
+| AUR | `/usr/lib/<kimlik>/<ad>` (Arch'ta libexec yoktur: namcap oradaki bir programı reddeder), ilke onu orada adlandırır | .deb'inkiler gibi |
+| .tar.gz | `libexec/<kimlik>/<ad>`, ilke `/usr/local` için yapılır (README'si: herkes için kurun, sonra ilkeyi `/usr/share/polkit-1/actions` içine kopyalayın) | `/usr/local` için yapılır (README'deki `sed` satırı onları `~/.local`'a yöneltir) |
+| Flatpak | yok: korumalı alanda hiçbir şey root olarak çalışmaz (yapılırken söylenir) | kendi kimliğinin bir adı (`<kimlik>.<tek parça>`) dışa aktarılır (flatpak onun için uygulamayı çalıştırır); başka her ad çalışırken sahiplenilir (`--own-name`), onun için hiç başlatılmaz (söylenir) |
+| AppImage | yok: polkit bir AppImage'ın içinden ilke okumaz, yolu bağlandıkça değişir (söylenir) | yok: veri yolunun başlatacağı sabit bir yol yok (söylenir) |
+
+Bir yardımcı, uygulamanın paketinin o adlı programıdır (uygulama gibi derlenir, onun gibi sıyrılır), yoksa
+`Cargo.toml`'un yanındaki o adlı dosyadır; ikisi de yoksa paketleme durur. Ayrıcalıklı kütüphanenin `helper_path`
+işlevi onu iki yerde de bulur. Uygulama ayrıcalıklı kütüphaneyi bağladığında .deb `pkexec | policykit-1`'i, .rpm
+`polkit`'i önerir, AUR paketi polkit'i isteğe bağlı sayar. Hizmet dosyalarının adı `<kimlik>.<adın son
+parçası>.service`'tir (uygulamanın kendi dosyası, aynı ad için öteki uygulamalarınkinin yanında; lintian'ın
+`dbus-session-service-wrong-name` bulgusu bilgi düzeyindedir).
+
+**Flatpak'in izinleri.** Bir Flatpak pencerenin, GPU'nun ve ağın izinlerinin ötesinde bağladığı KompozR
+kütüphanelerinin gerektirdiklerini ister: Secret Service (`secrets`), sistem tepsisinin D-Bus adları (`tray`),
+MPRIS adı (`media-control`), feedbackd (`haptics`), her aygıt (`camera`); KompozR 0.7.0'dan beri de ses sunucusu
+(`audio`, `media` ya da `mpv` ile `--socket=pulseaudio`), sistem veri yolundaki UDisks2 ve onun diskleri bağladığı
+klasörler (`storage-volumes`: `--system-talk-name=org.freedesktop.UDisks2`, `--filesystem=/run/media`,
+`--filesystem=/media`), dosya yöneticisinin adı (`file-manager-service`: `--own-name=org.freedesktop.FileManager1`)
+ve `linux.dbus_services` adlarından kimliğinin dışında kalan her biri. Birlikte aç, duvar kâğıdı, uyanık tutma ve
+simge teması portallardan geçer, bir şey istemez; ayrıcalıklı yardımcıların ve uçbirimin korumalı alanda bir
+karşılığı yoktur; hiçbir izin çöp kutusunu, son dosyaları ya da küçük resimleri masaüstününkiler yapmaz (bir
+Flatpak kendilerininkini `~/.var/app/<kimlik>` altında tutar: KompozR'ın sınırları).
+
 ## Uyumluluk bilgisi
 
 `kompoz doctor` ve `kompoz add`, her KompozR paketinin şu bölümünü KompozR'ın tanımladığı gibi okur (araç,

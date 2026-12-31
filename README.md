@@ -114,6 +114,36 @@ The .tar.gz also lists what it installs in `lib/<package>/kompoz-installed-files
 relative to the prefix): the updater replaces a tar install by it and removes what an older version had that the
 newer one hasn't. `--check` compares the list with what the system's tar unpacks.
 
+**Privileged helpers and D-Bus services (KompozR 0.7.0, stage 21).** The manifest's
+`[[package.metadata.kompoz.linux.privileged_helpers]]` (each a `name`, a `message`, an `allow`) and
+`[package.metadata.kompoz.linux] dbus_services` go into the Linux packages:
+
+| Package | Privileged helpers | D-Bus service files |
+|---|---|---|
+| .deb, .rpm | `/usr/libexec/<id>/<name>` (0755), and one polkit policy, `/usr/share/polkit-1/actions/<id>.policy`: an action `<id>.<name>` of each (kompoz-api-index's `App::polkit_policy`), pkexec running that program, with the authentication prompt's action where the app has one | `/usr/share/dbus-1/services/<id>.<last part>.service` of each name (`manifest::dbus_service_file`), `Exec=/usr/bin/<program>` |
+| AUR | `/usr/lib/<id>/<name>` (Arch has no libexec: namcap refuses a program there), the policy naming it there | as the .deb's |
+| .tar.gz | `libexec/<id>/<name>`, the policy made for `/usr/local` (its README: install it for everyone, then copy the policy into `/usr/share/polkit-1/actions`) | made for `/usr/local` (the README's `sed` line points them at `~/.local`) |
+| Flatpak | none: nothing in a sandbox runs as root (said as it is made) | a name of its own id (`<id>.<one part>`) exported (flatpak runs the app for it); any other name owned while it runs (`--own-name`), never started for it (said) |
+| AppImage | none: polkit reads no policy from inside an AppImage, whose path changes as it is mounted (said) | none: no fixed path for the bus to start (said) |
+
+A helper is the app's package's program of that name (built as the app is, stripped as it is), else a file of that
+name beside its `Cargo.toml`; neither stops packaging. The privileged library's `helper_path` finds it at either
+place. The .deb recommends `pkexec | policykit-1`, the .rpm `polkit`, the AUR package lists polkit as optional,
+where the app links the privileged library. The service files are named `<id>.<the name's last part>.service`
+(the app's own, beside other apps' for the same name; lintian's `dbus-session-service-wrong-name` is
+informational).
+
+**The Flatpak's permissions.** Beyond the window's, the GPU's and the network's, a Flatpak asks for what the
+KompozR libraries it links need: the Secret Service (`secrets`), the tray's D-Bus names (`tray`), the MPRIS name
+(`media-control`), feedbackd (`haptics`), every device (`camera`); and from KompozR 0.7.0 the sound server
+(`--socket=pulseaudio`, with `audio`, `media` or `mpv`), UDisks2 on the system bus and the folders it mounts in
+(`storage-volumes`: `--system-talk-name=org.freedesktop.UDisks2`, `--filesystem=/run/media`, `--filesystem=/media`),
+the file manager's name (`file-manager-service`: `--own-name=org.freedesktop.FileManager1`) and each of
+`linux.dbus_services`' names outside its id. Open with, the wallpaper, the wake lock and the icon theme go through
+the portals and ask for nothing; the privileged helpers and the terminal have nothing in a sandbox; no permission
+gives the trash, the recent files or the thumbnails the desktop's own (a Flatpak keeps its own under
+`~/.var/app/<id>`: KompozR's limits).
+
 ## Compatibility metadata
 
 `kompoz doctor` and `kompoz add` read each KompozR package's metadata, as KompozR defines it (the tool uses
