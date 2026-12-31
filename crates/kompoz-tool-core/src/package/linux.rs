@@ -26,8 +26,9 @@
 //!
 //! A helper is a program of the app's package of its name (built as the app's is, stripped as it is) or a file of
 //! that name beside its manifest. The Flatpak and the AppImage have no helper: nothing in a sandbox runs as root, and
-//! polkit reads no policy from inside an AppImage (its path changes as it is mounted); packaging says so, and the
-//! privileged library's `is_privileged_available` is false there. The Flatpak exports a service file of each name
+//! polkit reads no policy from inside an AppImage (its path changes as it is mounted); packaging says so (the
+//! privileged library's `is_privileged_available` is false in the Flatpak; in the AppImage `run_privileged_helper`
+//! finds no helper: `NotFound`). The Flatpak exports a service file of each name
 //! of its own (`<id>.<one part>`: flatpak names a service file by its name, and rewrites its Exec to run the app),
 //! and owns the others (`--own-name`) to serve them while it runs, never started for them; the AppImage has no
 //! service file (no fixed path for the bus to start), as packaging says.
@@ -561,7 +562,7 @@ pub(crate) fn run(root: &Path, app: &App, o: &Options, out: &Path) -> Result<Vec
         if !helpers.is_empty() {
             println!(
                 "package: the AppImage has no privileged helper ({}): polkit reads no policy from inside an AppImage \
-                 (is_privileged_available is false there); the .deb, .rpm, AUR package and .tar.gz have them",
+                 (run_privileged_helper finds none there); the .deb, .rpm, AUR package and .tar.gz have them",
                 app.kompoz.linux_privileged_helpers.iter().map(|h| h.name.as_str()).collect::<Vec<_>>().join(", ")
             );
         }
