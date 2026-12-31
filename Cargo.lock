@@ -33,7 +33,7 @@ dependencies = [
 [[package]]
 name = "kompoz-api-index"
 version = "0.6.0"
-source = "git+https://github.com/kasimtmc/KompozR?rev=c75d0a3f63452fe76927b4e7bebbcfef41c3da96#c75d0a3f63452fe76927b4e7bebbcfef41c3da96"
+source = "git+https://github.com/kasimtmc/KompozR?rev=ee8619d58ad99682f4497dedf0f0b385f4dab36c#ee8619d58ad99682f4497dedf0f0b385f4dab36c"
 dependencies = [
  "kompoz-archive",
  "kompoz-crypto",
@@ -43,15 +43,18 @@ dependencies = [
 [[package]]
 name = "kompoz-archive"
 version = "0.6.0"
-source = "git+https://github.com/kasimtmc/KompozR?rev=c75d0a3f63452fe76927b4e7bebbcfef41c3da96#c75d0a3f63452fe76927b4e7bebbcfef41c3da96"
+source = "git+https://github.com/kasimtmc/KompozR?rev=ee8619d58ad99682f4497dedf0f0b385f4dab36c#ee8619d58ad99682f4497dedf0f0b385f4dab36c"
 dependencies = [
+ "libc",
+ "lzma-rust2",
  "miniz_oxide",
+ "windows",
 ]
 
 [[package]]
 name = "kompoz-crypto"
 version = "0.6.0"
-source = "git+https://github.com/kasimtmc/KompozR?rev=c75d0a3f63452fe76927b4e7bebbcfef41c3da96#c75d0a3f63452fe76927b4e7bebbcfef41c3da96"
+source = "git+https://github.com/kasimtmc/KompozR?rev=ee8619d58ad99682f4497dedf0f0b385f4dab36c#ee8619d58ad99682f4497dedf0f0b385f4dab36c"
 
 [[package]]
 name = "kompoz-tool"
@@ -78,6 +81,12 @@ name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+
+[[package]]
+name = "lzma-rust2"
+version = "0.15.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e20f57f9918e5bd7bc58c22cdd70a6afc7375d4dd9683af5f2b34bd3d2bba619"
 
 [[package]]
 name = "memchr"

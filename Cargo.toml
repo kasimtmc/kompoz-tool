@@ -23,13 +23,14 @@ toml_edit = "0.25"
 # modules (one after 0.4.0). Built offline, the revision must be in cargo's Git cache already (a `[patch]` doesn't
 # spare it: cargo still reads the Git source it patches). Its `crypto` feature: the bridges' index and sources' hash
 # and `manifest::signify_public_key` (`kompoz keys`) are behind it (kompoz-crypto's SHA-256 and signify).
-kompoz-api-index = { git = "https://github.com/kasimtmc/KompozR", rev = "c75d0a3f63452fe76927b4e7bebbcfef41c3da96", features = ["crypto"] }
+kompoz-api-index = { git = "https://github.com/kasimtmc/KompozR", rev = "ee8619d58ad99682f4497dedf0f0b385f4dab36c", features = ["crypto"] }
 # KompozR's own cryptography (SHA-256; with `sign` Ed25519 signing and signify's formats: SHA256SUMS signed by
 # `kompoz package` and `kompoz release sign`, `kompoz keys generate`) and archives (with `write` the packages'
 # reproducible zip and tar.gz writers; the zip reader the APKs are read with), core crates of KompozR's with no
-# dependency on a build tool's: the same revision as kompoz-api-index's, which uses them too.
-kompoz-crypto = { git = "https://github.com/kasimtmc/KompozR", rev = "c75d0a3f63452fe76927b4e7bebbcfef41c3da96", features = ["sign"] }
-kompoz-archive = { git = "https://github.com/kasimtmc/KompozR", rev = "c75d0a3f63452fe76927b4e7bebbcfef41c3da96", features = ["write"] }
+# dependency on a build tool's: the same revision as kompoz-api-index's, which uses them too. kompoz-archive's
+# formats are features of their own (off by default): the tool's are zip, tar and gzip (no xz or Zstandard).
+kompoz-crypto = { git = "https://github.com/kasimtmc/KompozR", rev = "ee8619d58ad99682f4497dedf0f0b385f4dab36c", features = ["sign"] }
+kompoz-archive = { git = "https://github.com/kasimtmc/KompozR", rev = "ee8619d58ad99682f4497dedf0f0b385f4dab36c", features = ["zip", "tar", "gz", "write"] }
 
 [workspace.lints.clippy]
 # Closures read plainly as they are.
