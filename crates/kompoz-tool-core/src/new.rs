@@ -398,14 +398,55 @@ pub fn create(o: &Options) -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-/// The core releases a library made with KompozR `version` declares it works with: that minor release
-/// (`0.3.2` → `0.3`; `1.4.0` → `1`), Cargo's requirement of the same as its dependency on `kompoz`.
+/// The core releases a library made with the core `version` declares it works with: that minor release (`0.3.2` →
+/// `0.3`; `1.4.0` → `1`), in Cargo's requirement syntax.
 fn core_requirement(version: &str) -> String {
     let mut parts = version.split('.');
     match (parts.next(), parts.next()) {
         (Some("0"), Some(minor)) => format!("0.{minor}"),
         (Some(major), _) => major.to_string(),
         _ => version.to_string(),
+    }
+}
+
+/// The core release a library made with KompozR from `source` works with: a checkout's tested set's (its
+/// `crates/core/kompoz/kompoz-set.txt`'s `core`; a checkout without one, its version); else the release `source`
+/// names (crates.io's version, a Git tag): up to 0.6.0 that number itself (a set's number was its core's), the
+/// tool's own release's core ([`framework::FRAMEWORK_CORE`]) for its release, and from 0.7.0 (`kompoz`'s version
+/// its set's own number) otherwise unknown here: said, with what to do. A branch's or a revision's: the tool's
+/// release's.
+fn library_core(source: &Source, checkout: Option<&Path>) -> Result<String, String> {
+    if let Some(root) = checkout {
+        let set = root.join("crates/core/kompoz/kompoz-set.txt");
+        return match std::fs::read_to_string(&set) {
+            Ok(text) => {
+                let set = kompoz_api_index::compat::Set::parse(&text).map_err(|e| format!("{}: {e}", set.display()))?;
+                let core = set.core.ok_or_else(|| format!("{}: no `core` line", root.display()))?;
+                Ok(core.to_string())
+            }
+            Err(_) => Ok(framework::checkout_facts(root)?.0),
+        };
+    }
+    let release = match source {
+        Source::Registry { version } => Some(version.trim_start_matches(['=', '^', '~']).to_string()),
+        Source::Git { reference: framework::GitReference::Tag(tag), .. } => {
+            Some(tag.trim_start_matches('v').to_string())
+        }
+        _ => None,
+    };
+    let Some(release) = release else { return Ok(framework::FRAMEWORK_CORE.to_string()) };
+    if framework::minor_requirement(&release) == framework::minor_requirement(framework::FRAMEWORK_VERSION) {
+        return Ok(framework::FRAMEWORK_CORE.to_string());
+    }
+    let mut parts = release.split('.').map(|p| p.parse::<u64>());
+    match (parts.next(), parts.next()) {
+        (Some(Ok(major)), Some(Ok(minor))) if (major, minor) < framework::SET_NUMBERS_SINCE => Ok(release),
+        _ => Err(format!(
+            "kompoz {release}: the core of its set isn't known to this tool (from KompozR 0.7.0 `kompoz`'s version is \
+             its tested set's own number): make the library with --framework path:<a checkout of that release>, or \
+             set its [package.metadata.kompoz] core to the `core` line of that release's \
+             crates/core/kompoz/kompoz-set.txt"
+        )),
     }
 }
 
@@ -419,10 +460,7 @@ fn library(
     crate_name: &str,
     title: &str,
 ) -> Result<PathBuf, String> {
-    let version = match checkout {
-        Some(root) => framework::checkout_facts(root)?.0,
-        None => framework::FRAMEWORK_VERSION.to_string(),
-    };
+    let version = library_core(source, checkout.as_deref())?;
     let relative_to = member.then_some(dir);
     let dependency = source.dependency("kompoz", relative_to)?;
     let kompoz = format!("{{ {dependency}, default-features = false }}");
@@ -447,12 +485,12 @@ fn library(
     let readme = format!(
         "# {title}\n\nA library for [KompozR](https://github.com/kasimtmc/KompozR) apps, made with `kompoz new --library`.\n\n\
          ```rust\nuse {crate_name}::prelude::*;\n\nGreeting(name = \"KompozR\".to_string());\n```\n\n\
-         It works with KompozR {core} (`[package.metadata.kompoz] core`). Its test: `cargo test`.\n\n\
+         It works with KompozR's core {core} (`[package.metadata.kompoz] core`). Its test: `cargo test`.\n\n\
          The rules a KompozR library keeps (its name, manifest, API, Kotlin syntax, platform parts, licences, tests):\n\
          KompozR's [libraries](https://github.com/kasimtmc/KompozR/blob/main/docs/reference/en/libraries.md) page.\n"
     );
     write(&dir.join("README.md"), readme.as_bytes())?;
-    println!("new: the library {title} (KompozR {core}) in {}", dir.display());
+    println!("new: the library {title} (KompozR's core {core}) in {}", dir.display());
     println!("new: cd {} && cargo test", dir.display());
     Ok(dir.to_path_buf())
 }
@@ -602,6 +640,21 @@ mod tests {
         assert!(parse_options(&["kompoz-calendar", "--library"]).is_err());
         assert_eq!(core_requirement("0.3.2"), "0.3");
         assert_eq!(core_requirement("1.4.0"), "1");
+        // (the core of the set the source names: from 0.7.0 kompoz's version is the set's own number)
+        let registry = |v: &str| Source::Registry { version: v.into() };
+        assert_eq!(library_core(&registry("0.5"), None).unwrap(), "0.5");
+        assert_eq!(library_core(&registry("0.3"), None).unwrap(), framework::FRAMEWORK_CORE);
+        let tag = Source::parse("git:#tag=v0.6.0").unwrap();
+        assert_eq!(library_core(&tag, None).unwrap(), "0.6.0");
+        let e = library_core(&registry("0.7"), None).unwrap_err();
+        assert!(e.contains("kompoz 0.7: the core of its set isn't known") && e.contains("kompoz-set.txt"), "{e}");
+        let place = std::env::temp_dir().join(format!("kompoz-library-core-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&place);
+        let set = "kompoz-set 2\nset\t0.7.0\ncore\t0.6.1\ncrate\tkompoz\t0.7.0\tumbrella\t-\t-\n";
+        write(&place.join("crates/core/kompoz/kompoz-set.txt"), set.as_bytes()).unwrap();
+        assert_eq!(library_core(&Source::Path(place.clone()), Some(&place)).unwrap(), "0.6.1");
+        assert_eq!(core_requirement(&library_core(&Source::Path(place.clone()), Some(&place)).unwrap()), "0.6");
+        std::fs::remove_dir_all(&place).unwrap();
         let parent = std::env::temp_dir().join(format!("kompoz-new-library-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&parent);
         let mut o = Options::new("calendar-kompoz");
@@ -706,6 +759,9 @@ mod tests {
         assert!(
             settings.contains("val kompozrQueries") && settings.contains("build/kompozr-manifest/AndroidManifest.xml")
         );
+        // (stage 21) Its intents and providers too, as KompozR's showcase's settings write them.
+        assert!(settings.contains("val kompozrQueryIntents") && settings.contains("val kompozrQueryProviders"));
+        assert!(settings.contains("<provider android:authorities=") && settings.contains("<intent>"));
         assert!(app.contains("rootProject.file(\"build/kompozr-manifest/AndroidManifest.xml\")"));
         assert!(dir.join("android/app/src/main/kotlin/com/example/my_app/MainActivity.kt").is_file());
         assert!(dir.join("android/gradle/wrapper/gradle-wrapper.jar").is_file());

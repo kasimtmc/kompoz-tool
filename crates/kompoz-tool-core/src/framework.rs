@@ -22,8 +22,17 @@ use std::path::{Path, PathBuf};
 /// Whether KompozR's crates are on crates.io (THE SWITCH; see the module's documentation).
 pub const PUBLISHED: bool = false;
 
-/// The KompozR version this tool makes new apps with, and was tested with.
+/// The KompozR version this tool makes new apps with, and was tested with: its umbrella's (`kompoz`'s), the tested
+/// set's number.
 pub const FRAMEWORK_VERSION: &str = "0.3.0";
+
+/// The core release of [`FRAMEWORK_VERSION`]'s set (its kompoz-set.txt's `core`): what a library `kompoz new
+/// --library` makes declares it works with. Up to KompozR 0.6.0 a set's number was its core's; from 0.7.0 `kompoz`'s
+/// version is the set's own number, so the two are kept apart.
+pub const FRAMEWORK_CORE: &str = "0.3.0";
+
+/// The first KompozR release whose umbrella's version is its set's own number, not its core's.
+pub const SET_NUMBERS_SINCE: (u64, u64) = (0, 7);
 
 /// KompozR's repository.
 pub const REPOSITORY: &str = "https://github.com/kasimtmc/KompozR";

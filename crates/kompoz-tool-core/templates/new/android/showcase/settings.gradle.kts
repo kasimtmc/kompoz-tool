@@ -74,20 +74,61 @@ rootDir.resolve("build/kompozr-modules.txt").writeText(kompozrModules.joinToStri
 
 // (stage 20) The app's own part of its manifest that its Cargo.toml says (`[package.metadata.kompoz.android]`, the
 // manifest standard's): `<queries>` with a `<package>` of each of `queries.packages` — the other apps it sees on
-// Android 11 and later, those `open_app` opens —, as the kompoz tool makes it without Gradle (kompoz-api-index's
-// `manifest::App::android_manifest`). Written to build/kompozr-manifest/AndroidManifest.xml where the table names any
-// (else no file), merged by app/build.gradle.kts. The same block is in the settings `kompoz new --android` writes.
+// Android 11 and later, those `open_app` opens —, (stage 21) an `<intent>` of each of `queries.intents` (its action,
+// categories, a `<data>` of its scheme, host and type: the apps `resolve_activity` and `query_intent_activities`
+// see) and a `<provider>` of each of `queries.providers`, as the kompoz tool makes it without Gradle
+// (kompoz-api-index's `manifest::App::android_manifest`, whose checks these follow). Written to
+// build/kompozr-manifest/AndroidManifest.xml where the table names any (else no file), merged by
+// app/build.gradle.kts. The same block is in the settings `kompoz new --android` writes.
 @Suppress("UNCHECKED_CAST")
-val kompozrQueries: List<String> = kompozrPackages.firstOrNull { it["name"] == kompozrCrate }
-    ?.let { (kompozrAndroid(it)?.get("queries") as? Map<String, Any?>)?.get("packages") as? List<String> }
+val kompozrQueriesTable: Map<String, Any?> = kompozrPackages.firstOrNull { it["name"] == kompozrCrate }
+    ?.let { kompozrAndroid(it)?.get("queries") as? Map<String, Any?> }
     .orEmpty()
+@Suppress("UNCHECKED_CAST")
+val kompozrQueries: List<String> = kompozrQueriesTable["packages"] as? List<String> ?: emptyList()
+@Suppress("UNCHECKED_CAST")
+val kompozrQueryIntents: List<Map<String, Any?>> =
+    kompozrQueriesTable["intents"] as? List<Map<String, Any?>> ?: emptyList()
+@Suppress("UNCHECKED_CAST")
+val kompozrQueryProviders: List<String> = kompozrQueriesTable["providers"] as? List<String> ?: emptyList()
 for (name in kompozrQueries) {
     if (!Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+").matches(name)) {
         throw GradleException("$kompozrCrate: `android.queries.packages`: \"$name\" isn't a package name")
     }
 }
+val kompozrIntentName = Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)*")
+val kompozrIntentsXml = StringBuilder()
+for (intent in kompozrQueryIntents) {
+    fun bad(what: String, value: Any?): Nothing =
+        throw GradleException("$kompozrCrate: `android.queries.intents`: $what \"$value\" isn't one")
+    val action = intent["action"] as? String
+        ?: throw GradleException("$kompozrCrate: an `android.queries.intents` entry has no `action`")
+    if (!kompozrIntentName.matches(action)) bad("the action", action)
+    @Suppress("UNCHECKED_CAST")
+    val categories = intent["categories"] as? List<String> ?: emptyList()
+    for (c in categories) if (!kompozrIntentName.matches(c)) bad("the category", c)
+    val scheme = intent["scheme"] as? String
+    if (scheme != null && !Regex("[A-Za-z][A-Za-z0-9+.-]*").matches(scheme)) bad("the scheme", scheme)
+    val host = intent["host"] as? String
+    if (host != null && (!Regex("(\\*\\.)?[A-Za-z0-9.-]+").matches(host) || scheme == null)) bad("the host", host)
+    val type = intent["mime_type"] as? String
+    if (type != null && type != "*" && !Regex("[A-Za-z0-9+.*_-]+/[A-Za-z0-9+.*_-]+").matches(type)) {
+        bad("the MIME type", type)
+    }
+    kompozrIntentsXml.append("        <intent>\n            <action android:name=\"$action\" />\n")
+    for (c in categories) kompozrIntentsXml.append("            <category android:name=\"$c\" />\n")
+    val data = listOf("scheme" to scheme, "host" to host, "mimeType" to type)
+        .filter { it.second != null }.joinToString("") { " android:${it.first}=\"${it.second}\"" }
+    if (data.isNotEmpty()) kompozrIntentsXml.append("            <data$data />\n")
+    kompozrIntentsXml.append("        </intent>\n")
+}
+for (authority in kompozrQueryProviders) {
+    if (!Regex("[A-Za-z0-9_-]+(\\.[A-Za-z0-9_-]+)*").matches(authority)) {
+        throw GradleException("$kompozrCrate: `android.queries.providers`: \"$authority\" isn't an authority")
+    }
+}
 val kompozrOwnManifest = rootDir.resolve("build/kompozr-manifest/AndroidManifest.xml")
-if (kompozrQueries.isEmpty()) {
+if (kompozrQueries.isEmpty() && kompozrQueryIntents.isEmpty() && kompozrQueryProviders.isEmpty()) {
     kompozrOwnManifest.delete()
 } else {
     kompozrOwnManifest.parentFile.mkdirs()
@@ -95,6 +136,8 @@ if (kompozrQueries.isEmpty()) {
         "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n<!-- Made from [package.metadata.kompoz.android] of the " +
             "app's Cargo.toml. -->\n<manifest xmlns:android=\"http://schemas.android.com/apk/res/android\">\n" +
             "    <queries>\n" + kompozrQueries.joinToString("") { "        <package android:name=\"$it\" />\n" } +
+            kompozrIntentsXml +
+            kompozrQueryProviders.joinToString("") { "        <provider android:authorities=\"$it\" />\n" } +
             "    </queries>\n</manifest>\n"
     )
 }

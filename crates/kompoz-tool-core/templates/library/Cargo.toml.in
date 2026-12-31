@@ -13,7 +13,9 @@ categories = ["gui"]
 include = ["src/**", "tests/**", "kompoz-index/**", "README.md", "LICENSE*", "NOTICE*"]
 
 # What it is to KompozR (the manifest standard, KompozR's docs/reference/en/manifest.md): a library, and the core
-# releases it is built and tested with (Cargo's requirement syntax). Its dependency on `kompoz` asks for the same.
+# releases it is built and tested with (Cargo's requirement syntax). Its dependency on `kompoz` asks for the tested
+# sets of those cores: up to KompozR 0.6.0 a set's number was its core's; from 0.7.0 `kompoz`'s version is the set's
+# own number, and the set (kompoz-set.txt's `set` and `core` lines) says which core it has.
 [package.metadata.kompoz]
 part = "library"
 core = "{{core}}"

@@ -139,12 +139,12 @@ val cargoNdk = tasks.register<CargoNdk>("cargoNdk") {
     outputs.upToDateWhen { false }
 }
 
-// (the app's manifest's part for the media session, where it has one and its crate the library: Android Auto's
-// listing, which names :kompoz-media-session's resource; the kompoz tool merges `src/<library>/AndroidManifest.xml`
-// the same way without Gradle)
+// (the app's manifest's part for the media session, where it has one and its crate Media3's session: Android Auto's
+// listing, which names :kompoz-media-session-media3's resource — stage 21: the framework's own session has no library
+// to browse —; the kompoz tool merges `src/<library>/AndroidManifest.xml` the same way without Gradle)
 @Suppress("UNCHECKED_CAST")
 val mediaManifest: File? = file("src/media-session/AndroidManifest.xml")
-    .takeIf { it.isFile && ":kompoz-media-session" in gradle.extra["kompozrModules"] as List<String> }
+    .takeIf { it.isFile && ":kompoz-media-session-media3" in gradle.extra["kompozrModules"] as List<String> }
 
 // (the showcase's own permissions — the network for AsyncImage, the permissions section's microphone, location and
 // all files access —, merged only into the showcase: a check app hosted here asks for its modules' alone, as a real

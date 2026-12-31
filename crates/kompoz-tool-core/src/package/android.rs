@@ -19,9 +19,9 @@
 //!
 //! (stage 20) The APK has KompozR's Android modules of the crates the app links, no others (linked.rs says the
 //! rule): `--check` compares Gradle's list with the tool's, and checks that no permission of a module left out is in
-//! the merged manifest — Gradle's or the tool's —, and that it has the `<queries>` packages the app's
-//! `[package.metadata.kompoz.android.queries]` names (a project whose Gradle settings predate the key has none:
-//! `kompoz new --android`'s settings write them).
+//! the merged manifest — Gradle's or the tool's —, and that it has the `<queries>` the app's
+//! `[package.metadata.kompoz.android.queries]` names: its packages, (stage 21) its intents and its providers (a
+//! project whose Gradle settings predate a key has none of it: `kompoz new --android`'s settings write them).
 
 use super::app::App;
 use super::{Options, copy, run_checked};
@@ -271,24 +271,49 @@ fn merged_manifest(app: &App, project: &Path, gradle: bool, release: bool) -> Re
     std::fs::read_to_string(&merged).map_err(|e| format!("{}: {e}", merged.display()))
 }
 
-/// The packages a manifest's `<queries>` name (`<package android:name="…">`), every `<queries>` of it.
-fn queried_packages(manifest: &str) -> Result<Vec<String>, String> {
+/// What a manifest's `<queries>` name, every `<queries>` of it: each `<package>` (`package com.example.gallery`),
+/// (stage 21) `<intent>` (`intent android.intent.action.VIEW scheme=geo`: its action, its categories, its
+/// `<data>`'s attributes) and `<provider>` (`provider com.example.notes.provider`).
+fn queried(manifest: &str) -> Result<Vec<String>, String> {
     let root = kompoz_api_index::xml::parse(manifest)?;
-    Ok(root
-        .elements_named("queries")
-        .flat_map(|q| q.elements_named("package"))
-        .filter_map(|p| p.attribute("android:name").map(String::from))
-        .collect())
+    let mut found = Vec::new();
+    for e in root.elements_named("queries").flat_map(|q| q.elements()) {
+        match e.name.as_str() {
+            "package" => found.extend(e.attribute("android:name").map(|n| format!("package {n}"))),
+            "provider" => found.extend(e.attribute("android:authorities").map(|a| format!("provider {a}"))),
+            "intent" => {
+                let mut said = String::from("intent");
+                for action in e.elements_named("action").filter_map(|a| a.attribute("android:name")) {
+                    said.push_str(&format!(" {action}"));
+                }
+                let mut categories: Vec<&str> =
+                    e.elements_named("category").filter_map(|c| c.attribute("android:name")).collect();
+                categories.sort();
+                for c in categories {
+                    said.push_str(&format!(" category={c}"));
+                }
+                for data in e.elements_named("data") {
+                    for (name, value) in &data.attributes {
+                        said.push_str(&format!(" {}={value}", name.trim_start_matches("android:")));
+                    }
+                }
+                found.push(said);
+            }
+            _ => {}
+        }
+    }
+    Ok(found)
 }
 
-/// `--check`: the merged manifest names each package the app's table does in `<queries>` (Android 11+'s package
-/// visibility: `open_app` finds no app it doesn't name).
+/// `--check`: the merged manifest has each of the app's table's `<queries>` (Android 11+'s package visibility:
+/// `open_app` finds no app it doesn't name, `resolve_activity` and `query_intent_activities` none of an intent it
+/// doesn't ask about).
 fn check_queries(app: &App, merged: &str) -> Result<(), String> {
     let wanted = match &app.android_manifest {
-        Some(own) => queried_packages(own)?,
+        Some(own) => queried(own)?,
         None => return Ok(()),
     };
-    let found = queried_packages(merged)?;
+    let found = queried(merged)?;
     let missing: Vec<&String> = wanted.iter().filter(|p| !found.contains(p)).collect();
     if !missing.is_empty() {
         return Err(format!(
@@ -335,8 +360,12 @@ mod tests {
 
     /// The app's table's part as KompozR's manifest standard makes it (`App::android_manifest`).
     fn own_part(packages: &str) -> Option<String> {
-        let table = kompoz_api_index::json::parse(&format!(r#"{{"android":{{"queries":{{"packages":{packages}}}}}}}"#))
-            .unwrap();
+        own_queries(&format!(r#"{{"packages":{packages}}}"#))
+    }
+
+    /// The same of a whole `android.queries` table (JSON).
+    fn own_queries(queries: &str) -> Option<String> {
+        let table = kompoz_api_index::json::parse(&format!(r#"{{"android":{{"queries":{queries}}}}}"#)).unwrap();
         kompoz_api_index::manifest::App::read("raf", &table).unwrap().android_manifest()
     }
 
@@ -357,15 +386,65 @@ mod tests {
         )
         .unwrap();
         let merged = manifest::to_xml(&merged);
-        assert_eq!(queried_packages(&merged).unwrap(), ["com.example.own", "com.plyg.sergi", "com.android.settings"]);
+        assert_eq!(
+            queried(&merged).unwrap(),
+            ["package com.example.own", "package com.plyg.sergi", "package com.android.settings"]
+        );
         check_queries(&app, &merged).unwrap();
         // A Gradle build whose settings predate the key: told what to do.
         let e = check_queries(&app, &manifest::to_xml(&project)).unwrap_err();
         assert!(
-            e.contains("lacks [\"com.plyg.sergi\", \"com.android.settings\"]") && e.contains("kompoz new --android")
+            e.contains("lacks [\"package com.plyg.sergi\", \"package com.android.settings\"]")
+                && e.contains("kompoz new --android"),
+            "{e}"
         );
         // An app whose table names none: nothing to check.
         app.android_manifest = None;
         check_queries(&app, "<manifest/>").unwrap();
+    }
+
+    /// (stage 21) The queries' intents and providers (App::android_manifest's) are in the merged manifest, and
+    /// `--check` says where one isn't.
+    #[test]
+    fn the_merged_manifest_has_the_tables_intents_and_providers() {
+        let mut app = crate::package::desktop::tests::sample_app();
+        app.android_manifest = own_queries(
+            r#"{"intents":[{"action":"android.intent.action.VIEW","scheme":"geo"},
+                {"action":"android.intent.action.VIEW","scheme":"https","host":"*.example.com",
+                 "categories":["android.intent.category.BROWSABLE"]},
+                {"action":"android.intent.action.SEND","mime_type":"text/plain"}],
+                "providers":["com.example.notes.provider"]}"#,
+        );
+        let own = app.android_manifest.clone().unwrap();
+        assert_eq!(
+            queried(&own).unwrap(),
+            [
+                "intent android.intent.action.VIEW scheme=geo",
+                "intent android.intent.action.VIEW category=android.intent.category.BROWSABLE scheme=https \
+                 host=*.example.com",
+                "intent android.intent.action.SEND mimeType=text/plain",
+                "provider com.example.notes.provider",
+            ]
+        );
+        let project =
+            parse(r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application /></manifest>"#)
+                .unwrap();
+        let merged = manifest::merge(
+            &project,
+            &[Library { package: app.id.clone(), manifest: parse(&own).unwrap() }],
+            &[("applicationId", "dev.kompozr.showcase")],
+        )
+        .unwrap();
+        check_queries(&app, &manifest::to_xml(&merged)).unwrap();
+        // (a Gradle project of before stage 21: its settings wrote the packages alone)
+        let older = r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"><queries><intent><action android:name="android.intent.action.VIEW" /><data android:scheme="geo" /></intent></queries></manifest>"#;
+        let e = check_queries(&app, older).unwrap_err();
+        assert!(
+            e.contains(
+                "\"intent android.intent.action.SEND mimeType=text/plain\", \"provider com.example.notes.provider\""
+            ),
+            "{e}"
+        );
+        assert!(!e.contains("scheme=geo"), "{e}");
     }
 }
