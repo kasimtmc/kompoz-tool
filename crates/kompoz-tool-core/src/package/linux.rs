@@ -11,6 +11,27 @@
 //! share/licenses/<package>/                  KompozR's, the app's own, the crates' (THIRD-PARTY.txt, crates/)
 //! ```
 //!
+//! (stage 21) A package installed at a prefix it knows (the .deb's, .rpm's and AUR's /usr; the .tar.gz's
+//! /usr/local, where it is installed for everyone) also has what names that prefix ([`lay_out_prefixed`]):
+//!
+//! ```text
+//! libexec/<id>/<helper>                      each of `linux.privileged_helpers`' programs (0755; the AUR's
+//!                                            /usr/lib/<id>/: Arch has no libexec, system.rs)
+//! share/polkit-1/actions/<id>.policy         one policy: an action `<id>.<helper>` of each, pkexec running
+//!                                            the program there (App::polkit_policy_in), with the
+//!                                            authentication prompt's action where it has one
+//! share/dbus-1/services/<id>.<last>.service  a D-Bus service file of each of `linux.dbus_services`' names
+//!                                            (manifest::dbus_service_file): Exec=<prefix>/bin/<program>
+//! ```
+//!
+//! A helper is a program of the app's package of its name (built as the app's is, stripped as it is) or a file of
+//! that name beside its manifest. The Flatpak and the AppImage have no helper: nothing in a sandbox runs as root, and
+//! polkit reads no policy from inside an AppImage (its path changes as it is mounted); packaging says so, and the
+//! privileged library's `is_privileged_available` is false there. The Flatpak exports a service file of each name
+//! of its own (`<id>.<one part>`: flatpak names a service file by its name, and rewrites its Exec to run the app),
+//! and owns the others (`--own-name`) to serve them while it runs, never started for them; the AppImage has no
+//! service file (no fixed path for the bus to start), as packaging says.
+//!
 //! - `<package>-<version>-linux-<arch>.tar.gz`: that layout in a folder of that name with a README.txt (copied into
 //!   ~/.local or /usr/local it is installed: the program on PATH, the menu entry, the icon), and
 //!   `lib/<package>/kompoz-installed-files.txt`: every file and link it installs, one path a line relative to the
@@ -118,9 +139,8 @@ pub(crate) fn lay_out(root: &Path, app: &App, program: &Path, target: &str, dir:
     // (gzipped as the distributions' are: no name, no time)
     let man = archive::gzip_at(man_page(app).as_bytes(), 0);
     write_file(&share.join("man/man1").join(format!("{}.1.gz", app.bin)), &man, 0o644)?;
-    if let Some(message) = &app.authentication {
-        let file = share.join("polkit-1/actions").join(format!("{}.policy", polkit_id(&app.id)));
-        write_file(&file, polkit_policy(app, message).as_bytes(), 0o644)?;
+    if let Some(policy) = polkit_file(app, None) {
+        write_file(&share.join("polkit-1/actions").join(format!("{}.policy", app.id)), policy.as_bytes(), 0o644)?;
     }
     for icon in &app.icons {
         let size = format!("{0}x{0}", icon.size);
@@ -194,31 +214,158 @@ fn polkit_id(id: &str) -> String {
 }
 
 /// The polkit action LocalAuthenticator asks for on Linux: the user's own authentication, each time.
-fn polkit_policy(app: &App, message: &str) -> String {
+fn authentication_action(app: &App, message: &str) -> String {
     format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-         <!DOCTYPE policyconfig PUBLIC \"-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN\"\n  \
-         \"http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd\">\n\
-         <policyconfig>\n  <vendor>{vendor}</vendor>\n  <action id=\"{id}.authenticate\">\n    \
-         <description>{name}</description>\n    <message>{message}</message>\n    <defaults>\n      \
-         <allow_any>no</allow_any>\n      <allow_inactive>no</allow_inactive>\n      \
-         <allow_active>auth_self</allow_active>\n    </defaults>\n  </action>\n</policyconfig>\n",
-        vendor = xml_escaped(&app.developer),
+        "  <action id=\"{id}.authenticate\">\n    <description>{name}</description>\n    <message>{message}</message>\n    \
+         <defaults>\n      <allow_any>no</allow_any>\n      <allow_inactive>no</allow_inactive>\n      \
+         <allow_active>auth_self</allow_active>\n    </defaults>\n  </action>\n",
         id = polkit_id(&app.id),
         name = xml_escaped(&app.name),
         message = xml_escaped(message),
     )
 }
 
+/// The app's polkit policy (`share/polkit-1/actions/<id>.policy`), none where it has no action: (stage 21) with the
+/// folder its helpers are installed in (`<prefix>/libexec/<id>`, the AUR's `/usr/lib/<id>`), an action of each of
+/// `linux.privileged_helpers` (kompoz-api-index's `App::polkit_policy_in`: pkexec running `<folder>/<name>`); the
+/// authentication prompt's action where it has one. Without a folder (the AppImage's and the Flatpak's tree, which
+/// have no helper) the prompt's alone.
+pub(crate) fn polkit_file(app: &App, helpers_in: Option<&str>) -> Option<String> {
+    let authentication = app.authentication.as_ref().map(|m| authentication_action(app, m));
+    let helpers = helpers_in.and_then(|dir| {
+        // (the tool's id and developer: an id derived for KompozR's own apps, the developer its default)
+        let mut table = app.kompoz.clone();
+        table.id = Some(app.id.clone());
+        table.developer = Some(app.developer.clone());
+        table.polkit_policy_in(dir)
+    });
+    match (helpers, authentication) {
+        (Some(policy), Some(action)) => {
+            let end = policy.rfind("</policyconfig>")?;
+            Some(format!("{}{action}{}", &policy[..end], &policy[end..]))
+        }
+        (Some(policy), None) => Some(policy),
+        (None, Some(action)) => Some(format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+             <!DOCTYPE policyconfig PUBLIC \"-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN\"\n  \
+             \"http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd\">\n\
+             <policyconfig>\n  <vendor>{}</vendor>\n{action}</policyconfig>\n",
+            xml_escaped(&app.developer)
+        )),
+        (None, None) => None,
+    }
+}
+
+/// (stage 21) Each of `linux.privileged_helpers`' programs, as its packages install it: a program of the app's
+/// package of its name, built as the app's is (stripped where the app's is), else a file of that name beside its
+/// manifest; copied into `dir`.
+fn helper_programs(
+    app: &App,
+    o: &Options,
+    debug: bool,
+    arch: &str,
+    dir: &Path,
+) -> Result<Vec<(String, PathBuf)>, String> {
+    let mut helpers = Vec::new();
+    for helper in &app.kompoz.linux_privileged_helpers {
+        let name = &helper.name;
+        let into = dir.join(name);
+        if app.bins.contains(name) {
+            copy(&super::build_bin(app, o, o.target.as_deref(), name)?, &into)?;
+            if !debug {
+                strip(&into, arch)?;
+            }
+        } else {
+            let beside = app.dir.join(name);
+            if !beside.is_file() {
+                return Err(format!(
+                    "[[package.metadata.kompoz.linux.privileged_helpers]] {name:?}: no program of that name in {} \
+                     (its programs: {}) and no file {}",
+                    app.package,
+                    app.bins.join(", "),
+                    beside.display()
+                ));
+            }
+            copy(&beside, &into)?;
+        }
+        helpers.push((name.clone(), into));
+    }
+    Ok(helpers)
+}
+
+/// (stage 21) What a package installed under `prefix` (`/usr`, `/usr/local`) has that names it, in its layout at
+/// `dir`: the privileged helpers' programs in `libexec/<id>/`, the polkit policy of their actions (and the
+/// authentication prompt's), a D-Bus service file of each of `linux.dbus_services`' names starting
+/// `<prefix>/bin/<program>`.
+pub(crate) fn lay_out_prefixed(
+    app: &App,
+    helpers: &[(String, PathBuf)],
+    prefix: &str,
+    dir: &Path,
+) -> Result<(), String> {
+    for (name, program) in helpers {
+        let bytes = std::fs::read(program).map_err(|e| format!("{}: {e}", program.display()))?;
+        write_file(&dir.join("libexec").join(&app.id).join(name), &bytes, 0o755)?;
+    }
+    let prefix = prefix.trim_end_matches('/');
+    if let Some(policy) = polkit_file(app, Some(&format!("{prefix}/libexec/{}", app.id))) {
+        let file = dir.join("share/polkit-1/actions").join(format!("{}.policy", app.id));
+        write_file(&file, policy.as_bytes(), 0o644)?;
+    }
+    let exec = format!("{prefix}/bin/{}", app.bin);
+    for name in &app.kompoz.linux_dbus_services {
+        let (file, text) = kompoz_api_index::manifest::dbus_service_file(&app.id, name, &exec);
+        write_file(&dir.join("share/dbus-1/services").join(file), text.as_bytes(), 0o644)?;
+    }
+    Ok(())
+}
+
+/// (stage 21) The D-Bus names of `linux.dbus_services` a Flatpak can be started for: its own, whose service file
+/// flatpak exports (the file named as the name, `<id>.<one part>`); the others it owns while it runs alone.
+pub(crate) fn flatpak_services(app: &App) -> (Vec<&String>, Vec<&String>) {
+    app.kompoz.linux_dbus_services.iter().partition(|name| {
+        let (file, _) = kompoz_api_index::manifest::dbus_service_file(&app.id, name, "");
+        file == format!("{name}.service")
+    })
+}
+
 fn readme(app: &App, top: &str, mpv: bool, shipped: &[Layout]) -> String {
-    let polkit = match &app.authentication {
-        Some(_) => format!(
-            "Its authentication prompt needs its polkit action where polkit looks for it:\n\
+    let helpers: Vec<&str> = app.kompoz.linux_privileged_helpers.iter().map(|h| h.name.as_str()).collect();
+    let what = match (app.authentication.is_some(), helpers.is_empty()) {
+        (true, true) => Some("Its authentication prompt needs its polkit action"),
+        (true, false) => Some("Its authentication prompt and its privileged helpers need their polkit actions"),
+        (false, false) => Some("Its privileged helpers need their polkit actions"),
+        (false, true) => None,
+    };
+    let mut polkit = match what {
+        Some(what) => format!(
+            "{what} where polkit looks for them:\n\
              \x20   sudo cp share/polkit-1/actions/{}.policy /usr/share/polkit-1/actions/\n\n",
-            polkit_id(&app.id)
+            app.id
         ),
         None => String::new(),
     };
+    if !helpers.is_empty() {
+        polkit.push_str(&format!(
+            "Its privileged helpers run as root through pkexec only when it is installed for everyone under\n\
+             /usr/local, the place its policy names:\n\
+             \x20   libexec/{id}/: {names}\n\n",
+            id = app.id,
+            names = helpers.join(", ")
+        ));
+    }
+    let services = &app.kompoz.linux_dbus_services;
+    if !services.is_empty() {
+        polkit.push_str(&format!(
+            "The session bus starts it for these names by its files in share/dbus-1/services/:\n\
+             \x20   {names}\n\
+             They are made for /usr/local; installed for yourself, point them at ~/.local:\n\
+             \x20   sed -i \"s|^Exec=/usr/local/|Exec=$HOME/.local/|\" ~/.local/share/dbus-1/services/{id}.*.service\n\n",
+            names = services.join(", "),
+            id = app.id
+        ));
+    }
+    let dirs = if helpers.is_empty() { "bin lib share" } else { "bin lib libexec share" };
     // (libmpv's package, or a build of it without codecs)
     let is_libmpv = |name: &str| name == prebuilt::LIBMPV_PACKAGE || !prebuilt::libmpv_left_out(name).is_empty();
     let mpv = if mpv && !shipped.iter().any(|l| is_libmpv(&l.name)) {
@@ -243,9 +390,9 @@ fn readme(app: &App, top: &str, mpv: bool, shipped: &[Layout]) -> String {
         "{name} {version} for Linux ({id})\n\n\
          Run it from here: ./bin/{bin}\n\n\
          Install it for yourself (the program on PATH, its menu entry and icon):\n\
-         \x20   cp -r bin lib share ~/.local/\n\
+         \x20   cp -r {dirs} ~/.local/\n\
          or for everyone:\n\
-         \x20   sudo cp -r bin lib share /usr/local/\n\
+         \x20   sudo cp -r {dirs} /usr/local/\n\
          Remove it by deleting what was copied: every path lib/{package}/{list} lists, relative to\n\
          where it went (~/.local, /usr/local), then the folders lib/{package}/ and share/licenses/{package}/.\n\n{polkit}\
          It draws with Vulkan: the computer's driver (Mesa's on most; its lavapipe draws on the CPU where there is\n\
@@ -375,11 +522,14 @@ pub(crate) fn run(root: &Path, app: &App, o: &Options, out: &Path) -> Result<Vec
         std::fs::remove_dir_all(&staging).map_err(|e| format!("{}: {e}", staging.display()))?;
     }
     let mut made = Vec::new();
+    let debug = matches!(o.profile.as_str(), "dev" | "test");
+    // (stage 21: the privileged helpers' programs, for the packages installed at a prefix)
+    let helpers = helper_programs(app, o, debug, &arch, &staging.join("helpers"))?;
+    let services = &app.kompoz.linux_dbus_services;
 
     // The archive.
     let tree = staging.join("tree");
     lay_out(root, app, &program, &target, &tree)?;
-    let debug = matches!(o.profile.as_str(), "dev" | "test");
     if !debug {
         strip(&tree.join("lib").join(&app.package).join(&app.bin), &arch)?;
     }
@@ -396,6 +546,8 @@ pub(crate) fn run(root: &Path, app: &App, o: &Options, out: &Path) -> Result<Vec
     let layout: Vec<Layout> = shipped.iter().map(|(n, d)| Layout::of(n, d)).collect();
     let tar_dir = staging.join("tar");
     copy_tree_links(&shipped_tree, &tar_dir)?;
+    // (installed for everyone, /usr/local: its README says how)
+    lay_out_prefixed(app, &helpers, "/usr/local", &tar_dir)?;
     let list = installed_files(&tar_dir, &app.package)?;
     write_file(&tar_dir.join("lib").join(&app.package).join(INSTALLED_FILES), list.as_bytes(), 0o644)?;
     write_file(&tar_dir.join("README.txt"), readme(app, &top, needs.mpv, &layout).as_bytes(), 0o644)?;
@@ -406,6 +558,20 @@ pub(crate) fn run(root: &Path, app: &App, o: &Options, out: &Path) -> Result<Vec
     // The AppImage.
     let mut appimage = None;
     if o.appimage {
+        if !helpers.is_empty() {
+            println!(
+                "package: the AppImage has no privileged helper ({}): polkit reads no policy from inside an AppImage \
+                 (is_privileged_available is false there); the .deb, .rpm, AUR package and .tar.gz have them",
+                app.kompoz.linux_privileged_helpers.iter().map(|h| h.name.as_str()).collect::<Vec<_>>().join(", ")
+            );
+        }
+        if !services.is_empty() {
+            println!(
+                "package: the AppImage has no D-Bus service file ({}): it has no fixed path for the bus to start; the \
+                 bus starts the app for them from its other packages",
+                services.join(", ")
+            );
+        }
         let path = out.join(format!("{top}.AppImage"));
         let appdir = staging.join("AppDir");
         let information = update_information.as_deref();
@@ -421,16 +587,46 @@ pub(crate) fn run(root: &Path, app: &App, o: &Options, out: &Path) -> Result<Vec
         match builder() {
             Some(builder) => {
                 let path = out.join(format!("{top}.flatpak"));
-                // (libmpv in a copy of the layout: the other packages ask the system for it)
-                let flatpak_tree = match &libmpv {
-                    Some(libmpv) => {
-                        let with = staging.join("flatpak-tree");
-                        let _ = std::fs::remove_dir_all(&with);
-                        copy_tree_links(&shipped_tree, &with)?;
+                // (libmpv and the D-Bus service files of its own names in a copy of the layout: the other packages
+                // ask the system for libmpv, and start the program at their own prefix)
+                let (own, others) = flatpak_services(app);
+                if !helpers.is_empty() {
+                    println!(
+                        "package: the Flatpak has no privileged helper ({}): nothing in a sandbox runs as root \
+                         (is_privileged_available is false there)",
+                        app.kompoz
+                            .linux_privileged_helpers
+                            .iter()
+                            .map(|h| h.name.as_str())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    );
+                }
+                if !others.is_empty() {
+                    let names: Vec<&str> = others.iter().map(|n| n.as_str()).collect();
+                    println!(
+                        "package: the Flatpak owns {} while it runs (--own-name), but the bus doesn't start it for that: \
+                         flatpak exports a service file only of a name of the app id's ({}.<name>)",
+                        names.join(", "),
+                        app.id
+                    );
+                }
+                let flatpak_tree = if libmpv.is_some() || !own.is_empty() {
+                    let with = staging.join("flatpak-tree");
+                    let _ = std::fs::remove_dir_all(&with);
+                    copy_tree_links(&shipped_tree, &with)?;
+                    if let Some(libmpv) = &libmpv {
                         libraries::ship_with(libmpv, &with.join("lib").join(&app.package).join(MPV_FOLDER))?;
-                        with
                     }
-                    None => shipped_tree.clone(),
+                    // (flatpak rewrites Exec as it exports the file: `flatpak run` of the app)
+                    for name in own {
+                        let exec = format!("/app/bin/{}", app.bin);
+                        let (file, text) = kompoz_api_index::manifest::dbus_service_file(&app.id, name, &exec);
+                        write_file(&with.join("share/dbus-1/services").join(file), text.as_bytes(), 0o644)?;
+                    }
+                    with
+                } else {
+                    shipped_tree.clone()
                 };
                 let build =
                     make_flatpak(app, &needs.sandbox, &builder, &flatpak_tree, &staging.join("flatpak"), &arch, &path)?;
@@ -447,7 +643,16 @@ pub(crate) fn run(root: &Path, app: &App, o: &Options, out: &Path) -> Result<Vec
         }
     }
 
-    // The distributions' packages.
+    // The distributions' packages (their layout under /usr, with what names it: stage 21).
+    let system_tree = if helpers.is_empty() && services.is_empty() {
+        tree.clone()
+    } else {
+        let with = staging.join("system-tree");
+        copy_tree_links(&tree, &with)?;
+        lay_out_prefixed(app, &helpers, "/usr", &with)?;
+        with
+    };
+    let tree = system_tree;
     let deb = made_where(o.deb, "dpkg-deb", "the .deb", on_path("dpkg-deb").is_some())?.then(|| {
         let path = out.join(format!("{top}.deb"));
         system::make_deb(app, &tree, &staging.join("deb"), &arch, &needs, &path).map(|()| path)
@@ -1081,12 +1286,20 @@ fn needs(app: &App, linked: &crate::linked::Linked, program: &Path) -> Result<Ne
              its polkit action is installed, polkit isn't asked for"
         );
     }
+    let helpers = !app.kompoz.linux_privileged_helpers.is_empty();
+    if helpers && !linked.has_library("privileged") {
+        println!(
+            "package: [package.metadata.kompoz.linux] privileged_helpers are named, but the app hasn't the privileged \
+             library (kompoz-privileged): the helpers and their polkit actions are installed, pkexec isn't asked for"
+        );
+    }
     Ok(Needs {
         mpv: match app.mpv {
             Some(said) => said,
             None => linked.has_library("mpv") && libraries::uses_mpv(None, program)?,
         },
         polkit: app.authentication.is_some() && linked.has_library("authentication"),
+        pkexec: helpers && linked.has_library("privileged"),
         glibc: libraries::glibc_needed(program)?,
         gstreamer: linked.has_library("media"),
         wpe: linked.has_library("webview"),
@@ -1097,18 +1310,44 @@ fn needs(app: &App, linked: &crate::linked::Linked, program: &Path) -> Result<Ne
 /// The Flatpak's permissions the app's KompozR libraries need beyond a window's, the GPU's and the network's (what
 /// docs/limits.md says each needs in a Flatpak): the tray's StatusNotifierWatcher and notification server; the
 /// secret store's Secret Service; the media controls' MPRIS name (`org.mpris.MediaPlayer2.<id>`); feedbackd for
-/// haptics; every device for the camera (V4L2's). The notifications library's go through the portal (nothing to ask).
+/// haptics; every device for the camera (V4L2's); (stage 21) the sound server for the audio library's output and
+/// devices (kompoz-audio: PulseAudio's protocol, PipeWire's pulse server too; the media library's players and
+/// libmpv's output play through it); UDisks2 on the system bus and the folders it mounts disks in for the storage
+/// volumes; the file manager's name for the file manager service (`org.freedesktop.FileManager1`) and each of
+/// `linux.dbus_services`' names outside the app id's (a Flatpak owns its id's own). The notifications', open with's,
+/// wallpaper's, wake lock's and icon theme's go through the portals (nothing to ask); the privileged library and the
+/// terminal have none in a sandbox (nothing in it runs as root; the host's terminals aren't seen), nor does a
+/// grant give the trash, the recent files and the thumbnails the desktop's own (they keep the sandbox's: limits).
 pub(crate) fn sandbox(app: &App, libraries: &std::collections::BTreeSet<&str>) -> Vec<String> {
     let mut args = Vec::new();
     let mut add = |library: &str, these: &[&str]| {
         if libraries.contains(library) {
-            args.extend(these.iter().map(|a| a.to_string()));
+            for a in these {
+                if !args.iter().any(|had| had == a) {
+                    args.push(a.to_string());
+                }
+            }
         }
     };
     add("tray", &["--talk-name=org.kde.StatusNotifierWatcher", "--talk-name=org.freedesktop.Notifications"]);
     add("secrets", &["--talk-name=org.freedesktop.secrets"]);
     add("haptics", &["--talk-name=org.sigxcpu.Feedback"]);
     add("camera", &["--device=all"]);
+    add("audio", &["--socket=pulseaudio"]);
+    add("media", &["--socket=pulseaudio"]);
+    add("mpv", &["--socket=pulseaudio"]);
+    add(
+        "storage-volumes",
+        &["--system-talk-name=org.freedesktop.UDisks2", "--filesystem=/run/media", "--filesystem=/media"],
+    );
+    add("file-manager-service", &["--own-name=org.freedesktop.FileManager1"]);
+    let (_, others) = flatpak_services(app);
+    for name in others {
+        let own = format!("--own-name={name}");
+        if !args.contains(&own) {
+            args.push(own);
+        }
+    }
     if libraries.contains("media-control") {
         // (kompoz-media-control's default name: the id's elements made legal, as its `sanitize_mpris_suffix`)
         let id: Vec<String> = app
@@ -1523,10 +1762,165 @@ mod tests {
         let mut app = sample_app();
         app.id = "dev.kompozr.My_App".into();
         app.authentication = Some("Show <your> notes".into());
-        let policy = polkit_policy(&app, "Show <your> notes");
+        let policy = polkit_file(&app, None).unwrap();
         assert!(policy.contains("<action id=\"dev.kompozr.my-app.authenticate\">"));
         assert!(policy.contains("<message>Show &lt;your&gt; notes</message>"));
         assert!(policy.contains("<allow_active>auth_self</allow_active>"));
-        assert!(readme(&app, "top", false, &[]).contains("polkit-1/actions/dev.kompozr.my-app.policy"));
+        // (a folder changes nothing without helpers)
+        assert_eq!(polkit_file(&app, Some("/usr/libexec/dev.kompozr.My_App")), Some(policy));
+        assert!(readme(&app, "top", false, &[]).contains("polkit-1/actions/dev.kompozr.My_App.policy"));
+        assert_eq!(polkit_file(&sample_app(), Some("/usr/libexec/dev.kompozr.showcase")), None);
+    }
+
+    /// An app of the manifest standard's table `kompoz` (JSON), as `kompoz package` reads it.
+    fn app_with(kompoz: &str) -> App {
+        let mut app = sample_app();
+        app.kompoz =
+            kompoz_api_index::manifest::App::read("showcase", &kompoz_api_index::json::parse(kompoz).unwrap()).unwrap();
+        app
+    }
+
+    fn helpers_app() -> App {
+        app_with(
+            r#"{"linux":{"privileged_helpers":[{"name":"chown-helper","message":"Change a file's owner"},
+                {"name":"mount2","message":"Mount","allow":"auth_self"}],
+                "dbus_services":["org.freedesktop.FileManager1","dev.kompozr.showcase.Notes"]}}"#,
+        )
+    }
+
+    /// (stage 21) One policy: the helpers' actions at the prefix (App::polkit_policy) and the prompt's.
+    #[test]
+    fn the_helpers_policy_names_their_programs_at_the_prefix() {
+        let mut app = helpers_app();
+        app.authentication = Some("Show your notes".into());
+        let policy = polkit_file(&app, Some("/usr/libexec/dev.kompozr.showcase")).unwrap();
+        let parsed = kompoz_api_index::xml::parse(&policy).unwrap();
+        let actions: Vec<_> = parsed.elements().filter(|e| e.name == "action").collect();
+        let ids: Vec<&str> = actions.iter().filter_map(|a| a.attribute("id")).collect();
+        assert_eq!(
+            ids,
+            ["dev.kompozr.showcase.chown-helper", "dev.kompozr.showcase.mount2", "dev.kompozr.showcase.authenticate"]
+        );
+        let path = actions[0].elements().find(|e| e.name == "annotate").unwrap().text();
+        assert_eq!(path, "/usr/libexec/dev.kompozr.showcase/chown-helper");
+        assert_eq!(parsed.elements().find(|e| e.name == "vendor").unwrap().text(), "KompozR");
+        let arch = polkit_file(&app, Some("/usr/lib/dev.kompozr.showcase")).unwrap();
+        assert!(arch.contains(">/usr/lib/dev.kompozr.showcase/mount2</annotate>") && arch.contains(".authenticate"));
+        // (the AppImage's and the Flatpak's tree: the prompt's alone)
+        let alone = polkit_file(&app, None).unwrap();
+        assert!(alone.contains(".authenticate") && !alone.contains("chown-helper"));
+    }
+
+    /// (stage 21) What a package at a prefix has that names it: the helpers in libexec/<id>/ (0755), their policy,
+    /// a service file of each D-Bus name starting the program there.
+    #[test]
+    fn a_package_at_a_prefix_installs_helpers_policy_and_services() {
+        let place = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/tmp")
+            .join(format!("kompoz-prefixed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&place);
+        let app = helpers_app();
+        let programs = place.join("helpers");
+        write_file(&programs.join("chown-helper"), b"elf 1", 0o700).unwrap();
+        write_file(&programs.join("mount2"), b"#!/bin/sh\n", 0o600).unwrap();
+        let helpers = vec![
+            ("chown-helper".to_string(), programs.join("chown-helper")),
+            ("mount2".to_string(), programs.join("mount2")),
+        ];
+        let tree = place.join("usr");
+        lay_out_prefixed(&app, &helpers, "/usr", &tree).unwrap();
+        let helper = tree.join("libexec/dev.kompozr.showcase/chown-helper");
+        assert_eq!(std::fs::read(&helper).unwrap(), b"elf 1");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode =
+                std::fs::metadata(tree.join("libexec/dev.kompozr.showcase/mount2")).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o755);
+        }
+        let policy = std::fs::read_to_string(tree.join("share/polkit-1/actions/dev.kompozr.showcase.policy")).unwrap();
+        assert!(policy.contains(">/usr/libexec/dev.kompozr.showcase/mount2</annotate>"), "{policy}");
+        let services = tree.join("share/dbus-1/services");
+        assert_eq!(
+            std::fs::read_to_string(services.join("dev.kompozr.showcase.FileManager1.service")).unwrap(),
+            "[D-BUS Service]\nName=org.freedesktop.FileManager1\nExec=/usr/bin/showcase\n"
+        );
+        assert!(services.join("dev.kompozr.showcase.Notes.service").is_file());
+        // (the .tar.gz's, for everyone under /usr/local)
+        let local = place.join("local");
+        lay_out_prefixed(&app, &helpers, "/usr/local/", &local).unwrap();
+        let file = local.join("share/dbus-1/services/dev.kompozr.showcase.Notes.service");
+        assert!(std::fs::read_to_string(file).unwrap().ends_with("\nExec=/usr/local/bin/showcase\n"));
+        // (nothing named, nothing written)
+        let none = place.join("none");
+        lay_out_prefixed(&sample_app(), &[], "/usr", &none).unwrap();
+        assert!(!none.exists());
+        let _ = std::fs::remove_dir_all(&place);
+    }
+
+    /// (stage 21) A helper is the package's program of its name, else a file beside the manifest; neither: said.
+    #[test]
+    fn a_helper_is_a_program_or_a_file_beside_the_manifest() {
+        let place = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/tmp")
+            .join(format!("kompoz-helpers-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&place);
+        let mut app = app_with(r#"{"linux":{"privileged_helpers":[{"name":"chown-helper","message":"m"}]}}"#);
+        app.dir = place.join("app");
+        let o = crate::package::parse_options(&["linux"]).unwrap();
+        let e = helper_programs(&app, &o, true, "x86_64", &place.join("out")).unwrap_err();
+        assert!(e.contains("\"chown-helper\": no program of that name in showcase (its programs: showcase)"), "{e}");
+        write_file(&app.dir.join("chown-helper"), b"#!/bin/sh\n", 0o755).unwrap();
+        let helpers = helper_programs(&app, &o, true, "x86_64", &place.join("out")).unwrap();
+        assert_eq!(helpers, [("chown-helper".to_string(), place.join("out/chown-helper"))]);
+        assert_eq!(std::fs::read(&helpers[0].1).unwrap(), b"#!/bin/sh\n");
+        let _ = std::fs::remove_dir_all(&place);
+    }
+
+    /// (stage 21) The Flatpak exports a service file of each name of its id's own; the others it owns alone; the
+    /// sandbox asks for what each stage 21 library needs.
+    #[test]
+    fn the_flatpak_serves_its_names_and_asks_for_its_libraries() {
+        let app = helpers_app();
+        let (own, others) = flatpak_services(&app);
+        assert_eq!(own, ["dev.kompozr.showcase.Notes"]);
+        assert_eq!(others, ["org.freedesktop.FileManager1"]);
+        let args = sandbox(&app, &["file-manager-service", "core"].into());
+        assert_eq!(args, ["--own-name=org.freedesktop.FileManager1"]);
+        let args = sandbox(&sample_app(), &["audio", "media", "mpv", "storage-volumes"].into());
+        assert_eq!(
+            args,
+            [
+                "--socket=pulseaudio",
+                "--system-talk-name=org.freedesktop.UDisks2",
+                "--filesystem=/run/media",
+                "--filesystem=/media",
+            ]
+        );
+        // (the portals' and the sandbox-less libraries ask for nothing)
+        let quiet = [
+            "open-with",
+            "share",
+            "trash",
+            "archive",
+            "wallpaper",
+            "wake-lock",
+            "terminal",
+            "privileged",
+            "recent-files",
+            "thumbnails",
+            "icon-theme",
+        ];
+        assert!(sandbox(&sample_app(), &quiet.into()).is_empty());
+    }
+
+    #[test]
+    fn the_readme_says_where_helpers_and_services_go() {
+        let text = readme(&helpers_app(), "top", false, &[]);
+        assert!(text.contains("sudo cp -r bin lib libexec share /usr/local/"), "{text}");
+        assert!(text.contains("Its privileged helpers need their polkit actions"), "{text}");
+        assert!(text.contains("\n    libexec/dev.kompozr.showcase/: chown-helper, mount2\n"), "{text}");
+        assert!(text.contains("org.freedesktop.FileManager1, dev.kompozr.showcase.Notes"), "{text}");
+        assert!(text.contains("~/.local/share/dbus-1/services/dev.kompozr.showcase.*.service"), "{text}");
     }
 }

@@ -35,6 +35,8 @@ use std::process::Command;
 pub(crate) struct Needs {
     pub mpv: bool,
     pub polkit: bool,
+    /// (stage 21) pkexec: the app has privileged helpers (`linux.privileged_helpers`), which it runs through it.
+    pub pkexec: bool,
     /// The newest glibc the program asks for (2, x).
     pub glibc: Option<(u32, u32)>,
     /// GStreamer and its base and good plugins: the media library's player (kompoz-media, `playbin3`, loaded at run
@@ -289,6 +291,10 @@ pub(crate) fn deb_control(app: &App, arch: &str, installed_kib: u64, needs: &Nee
     if needs.polkit {
         recommends.push("polkitd | policykit-1");
     }
+    if needs.pkexec {
+        // (Debian's pkexec its own package from bookworm on, policykit-1's before)
+        recommends.push("pkexec | policykit-1");
+    }
     if needs.gstreamer {
         recommends.extend([
             "libgstreamer1.0-0",
@@ -368,6 +374,10 @@ pub(crate) fn make_deb(
 /// The files a package of the layout installs (under /usr), as the spec's %files lists them.
 fn installed(tree: &Path, app: &App) -> Vec<String> {
     let mut files = vec![format!("/usr/bin/{}", app.bin), format!("/usr/lib/{}", app.package)];
+    // (stage 21: the privileged helpers' folder)
+    if tree.join("libexec").join(&app.id).is_dir() {
+        files.push(format!("/usr/libexec/{}", app.id));
+    }
     for entry in walk_files(&tree.join("share")) {
         if let Ok(rel) = entry.strip_prefix(tree) {
             files.push(format!("/usr/{}", rel.to_string_lossy()));
@@ -464,7 +474,8 @@ pub(crate) fn rpm_spec(app: &App, tree: &Path, files: &[String], needs: &Needs) 
         requires.extend(["libmpv.so.2", "libEGL.so.1", "libwayland-egl.so.1"].iter().map(|s| soname(s)));
     }
     let mut recommends = vec![soname("libcurl.so.4"), "mesa-vulkan-drivers".to_string()];
-    if needs.polkit {
+    if needs.polkit || needs.pkexec {
+        // (Fedora's and openSUSE's polkit has pkexec)
         recommends.push("polkit".to_string());
     }
     if needs.gstreamer {
@@ -556,11 +567,44 @@ struct Aur {
     license: String,
     depends: Vec<String>,
     optdepends: Vec<String>,
-    source: String,
-    sha256: String,
+    /// The .tar.gz and (stage 21) [`AurUsr`]'s files, each with its SHA-256.
+    sources: Vec<(String, String)>,
+    usr: AurUsr,
 }
 
-fn aur(app: &App, arch: &str, tarball: &str, sha256: &str, needs: &Needs) -> Aur {
+/// (stage 21) What the AUR package installs under /usr beside its .tar.gz's layout, whose own are made for
+/// /usr/local (linux.rs' `lay_out_prefixed`): the privileged helpers' programs moved from the archive's
+/// `libexec/<id>/` to `/usr/lib/<id>/` (Arch has no libexec: namcap refuses a program there; the privileged
+/// library's `helper_path` finds them there), the polkit policy naming them there and the D-Bus service files made
+/// for /usr, each file a source of its own (its name, its path under /usr, its text).
+#[derive(Clone, Debug, Default)]
+pub(crate) struct AurUsr {
+    files: Vec<(String, String, String)>,
+    /// The app's id and its helpers' names (none: no libexec/ in the archive).
+    helpers: Option<(String, Vec<String>)>,
+}
+
+impl AurUsr {
+    pub(crate) fn of(app: &App) -> Result<AurUsr, String> {
+        let mut files = Vec::new();
+        let helpers = &app.kompoz.linux_privileged_helpers;
+        if !helpers.is_empty() {
+            let dir = format!("/usr/lib/{}", app.id);
+            let policy = super::linux::polkit_file(app, Some(&dir)).ok_or("no polkit policy of the helpers")?;
+            let name = format!("{}.policy", app.id);
+            files.push((name.clone(), format!("share/polkit-1/actions/{name}"), policy));
+        }
+        for service in &app.kompoz.linux_dbus_services {
+            let exec = format!("/usr/bin/{}", app.bin);
+            let (name, text) = kompoz_api_index::manifest::dbus_service_file(&app.id, service, &exec);
+            files.push((name.clone(), format!("share/dbus-1/services/{name}"), text));
+        }
+        let names = helpers.iter().map(|h| h.name.clone()).collect::<Vec<_>>();
+        Ok(AurUsr { files, helpers: (!names.is_empty()).then(|| (app.id.clone(), names)) })
+    }
+}
+
+fn aur(app: &App, arch: &str, tarball: &str, sha256: &str, needs: &Needs, usr: &AurUsr) -> Aur {
     let mut depends: Vec<String> = [
         "glibc",
         "gcc-libs",
@@ -587,6 +631,9 @@ fn aur(app: &App, arch: &str, tarball: &str, sha256: &str, needs: &Needs) -> Aur
     if needs.polkit {
         optdepends.push("polkit: the authentication prompt".to_string());
     }
+    if needs.pkexec {
+        optdepends.push("polkit: the privileged helpers (pkexec)".to_string());
+    }
     if needs.gstreamer {
         optdepends.push("gst-plugins-base: playing media (GStreamer's playbin3)".to_string());
         optdepends.push("gst-plugins-good: playing media (MP4, WebM, …)".to_string());
@@ -602,8 +649,10 @@ fn aur(app: &App, arch: &str, tarball: &str, sha256: &str, needs: &Needs) -> Aur
         license: license_of(app).to_string(),
         depends,
         optdepends,
-        source: tarball.to_string(),
-        sha256: sha256.to_string(),
+        sources: std::iter::once((tarball.to_string(), sha256.to_string()))
+            .chain(usr.files.iter().map(|(name, _, text)| (name.clone(), super::sha256_hex(text.as_bytes()))))
+            .collect(),
+        usr: usr.clone(),
     }
 }
 
@@ -620,7 +669,7 @@ fn pkgbuild(app: &App, a: &Aur, top: &str) -> String {
          depends=({depends})\noptdepends=({optdepends})\nprovides=({package})\nconflicts=({package})\n\
          options=('!strip' '!debug')\nsource=({source})\nsha256sums=({sha256})\n\n\
          package() {{\n  cd {top}\n  install -d \"$pkgdir/usr\"\n  cp -a bin lib share \"$pkgdir/usr/\"\n  \
-         mv \"$pkgdir/usr/share/licenses/{crate}\" \"$pkgdir/usr/share/licenses/$pkgname\"\n}}\n",
+         mv \"$pkgdir/usr/share/licenses/{crate}\" \"$pkgdir/usr/share/licenses/$pkgname\"\n{helpers}{usr}}}\n",
         maintainer = maintainer(app),
         name = app.name,
         pkgname = aur_name(app),
@@ -632,10 +681,25 @@ fn pkgbuild(app: &App, a: &Aur, top: &str) -> String {
         depends = list(&a.depends),
         optdepends = list(&a.optdepends),
         package = quoted(&package_name(&app.package)),
-        source = quoted(&a.source),
-        sha256 = quoted(&a.sha256),
+        source = list(&a.sources.iter().map(|(s, _)| s.clone()).collect::<Vec<_>>()),
+        sha256 = list(&a.sources.iter().map(|(_, h)| h.clone()).collect::<Vec<_>>()),
         top = quoted(top),
         crate = app.package,
+        // (Arch's place of a package's own programs: /usr/lib/<id>/)
+        helpers = match &a.usr.helpers {
+            Some((id, names)) => names
+                .iter()
+                .map(|n| format!("  install -Dm755 \"libexec/{id}/{n}\" \"$pkgdir/usr/lib/{id}/{n}\"\n"))
+                .collect::<String>(),
+            None => String::new(),
+        },
+        // (the .tar.gz's own made for /usr/local: these, made for /usr, in their place)
+        usr = a
+            .usr
+            .files
+            .iter()
+            .map(|(name, path, _)| format!("  install -Dm644 \"$srcdir/{name}\" \"$pkgdir/usr/{path}\"\n"))
+            .collect::<String>(),
     )
 }
 
@@ -659,8 +723,12 @@ fn srcinfo(app: &App, a: &Aur) -> String {
     line("conflicts", &package_name(&app.package));
     line("options", "!strip");
     line("options", "!debug");
-    line("source", &a.source);
-    line("sha256sums", &a.sha256);
+    for (source, _) in &a.sources {
+        line("source", source);
+    }
+    for (_, sha256) in &a.sources {
+        line("sha256sums", sha256);
+    }
     s.push_str(&format!("\npkgname = {}\n", aur_name(app)));
     s
 }
@@ -675,12 +743,16 @@ pub(crate) fn make_aur(
     dir: &Path,
     build: Option<&Path>,
 ) -> Result<Option<PathBuf>, String> {
+    let usr = &AurUsr::of(app)?;
     let _ = std::fs::remove_dir_all(dir);
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
     let tarball = tar_gz.file_name().ok_or("no .tar.gz")?.to_string_lossy().into_owned();
     let bytes = std::fs::read(tar_gz).map_err(|e| format!("{}: {e}", tar_gz.display()))?;
-    let a = aur(app, arch, &tarball, &super::sha256_hex(&bytes), needs);
+    let a = aur(app, arch, &tarball, &super::sha256_hex(&bytes), needs, usr);
     write_file(&dir.join("PKGBUILD"), pkgbuild(app, &a, top).as_bytes(), 0o644)?;
+    for (name, _, text) in &usr.files {
+        write_file(&dir.join(name), text.as_bytes(), 0o644)?;
+    }
     write_file(&dir.join(".SRCINFO"), srcinfo(app, &a).as_bytes(), 0o644)?;
     super::copy(tar_gz, &dir.join(&tarball))?;
     let Some(build) = build else { return Ok(None) };
@@ -755,7 +827,8 @@ mod tests {
         let spec = rpm_spec(&sample_app(), Path::new("/w/tree"), &[], &both);
         assert!(spec.contains("\nRecommends: libgstreamer-1.0.so.0()(64bit)\n"), "{spec}");
         assert!(spec.contains("\nRecommends: libWPEWebKit-2.0.so.1()(64bit)\n"), "{spec}");
-        let text = pkgbuild(&sample_app(), &aur(&sample_app(), "x86_64", "t.tar.gz", "abc", &both), "top");
+        let text =
+            pkgbuild(&sample_app(), &aur(&sample_app(), "x86_64", "t.tar.gz", "abc", &both, &AurUsr::default()), "top");
         assert!(text.contains("'wpewebkit: the WebView'") && text.contains("'gst-plugins-good: "), "{text}");
         let spec = rpm_spec(&sample_app(), Path::new("/w/tree"), &[], &needs());
         assert!(!spec.contains("gst") && !spec.contains("WPE"));
@@ -825,7 +898,7 @@ mod tests {
     #[test]
     fn the_aur_package_installs_the_archive() {
         let app = sample_app();
-        let a = aur(&app, "x86_64", "showcase-0.1.0-linux-x86_64.tar.gz", "abc", &needs());
+        let a = aur(&app, "x86_64", "showcase-0.1.0-linux-x86_64.tar.gz", "abc", &needs(), &AurUsr::default());
         let text = pkgbuild(&app, &a, "showcase-0.1.0-linux-x86_64");
         assert!(text.contains("\npkgname=showcase-bin\npkgver=0.1.0\npkgrel=1\n"));
         assert!(text.contains("\npkgdesc='KompozR Showcase - Every KompozR component'\n"));
@@ -836,5 +909,73 @@ mod tests {
         assert!(info.starts_with("pkgbase = showcase-bin\n\tpkgdesc = KompozR Showcase - Every KompozR component\n"));
         assert!(info.ends_with("\tsha256sums = abc\n\npkgname = showcase-bin\n"));
         assert_eq!(quoted("it's"), "'it'\\''s'");
+    }
+
+    /// (stage 21) The AUR package installs the helpers' policy and the service files made for /usr in place of the
+    /// .tar.gz's (made for /usr/local), each a source with its digest; the helpers' programs from its libexec/.
+    #[test]
+    fn the_aur_package_installs_what_names_usr() {
+        let mut app = sample_app();
+        app.kompoz = kompoz_api_index::manifest::App::read(
+            "showcase",
+            &kompoz_api_index::json::parse(
+                r#"{"linux":{"privileged_helpers":[{"name":"chown-helper","message":"m"}],
+                    "dbus_services":["org.freedesktop.FileManager1"]}}"#,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let usr = AurUsr::of(&app).unwrap();
+        let a = aur(&app, "x86_64", "t.tar.gz", "abc", &Needs { pkexec: true, ..needs() }, &usr);
+        let text = pkgbuild(&app, &a, "top");
+        assert!(
+            text.contains(
+                "\nsource=('t.tar.gz' 'dev.kompozr.showcase.policy' 'dev.kompozr.showcase.FileManager1.service')\n"
+            ),
+            "{text}"
+        );
+        assert!(text.contains("\n  cp -a bin lib share \"$pkgdir/usr/\"\n"), "{text}");
+        assert!(text.contains(
+            "\n  install -Dm755 \"libexec/dev.kompozr.showcase/chown-helper\" \
+             \"$pkgdir/usr/lib/dev.kompozr.showcase/chown-helper\"\n"
+        ));
+        assert!(text.contains(
+            "\n  install -Dm644 \"$srcdir/dev.kompozr.showcase.policy\" \
+             \"$pkgdir/usr/share/polkit-1/actions/dev.kompozr.showcase.policy\"\n"
+        ));
+        assert!(text.contains(
+            "\n  install -Dm644 \"$srcdir/dev.kompozr.showcase.FileManager1.service\" \
+             \"$pkgdir/usr/share/dbus-1/services/dev.kompozr.showcase.FileManager1.service\"\n}\n"
+        ));
+        assert!(text.contains("'polkit: the privileged helpers (pkexec)'"));
+        let (_, path, policy) = &usr.files[0];
+        assert_eq!(path, "share/polkit-1/actions/dev.kompozr.showcase.policy");
+        assert!(policy.contains(">/usr/lib/dev.kompozr.showcase/chown-helper</annotate>"));
+        assert!(usr.files[1].2.contains("\nExec=/usr/bin/showcase\n"));
+        let info = srcinfo(&app, &a);
+        let digest = super::super::sha256_hex(usr.files[1].2.as_bytes());
+        assert!(info.contains("\tsource = dev.kompozr.showcase.FileManager1.service\n\tsha256sums = abc\n"), "{info}");
+        assert!(info.ends_with(&format!("\tsha256sums = {digest}\n\npkgname = showcase-bin\n")), "{info}");
+        // (no helpers, no services: the archive alone)
+        assert!(AurUsr::of(&sample_app()).unwrap().files.is_empty());
+    }
+
+    /// (stage 21) The deb and rpm recommend pkexec for the helpers; the rpm's %files has their folder.
+    #[test]
+    fn the_distributions_packages_take_the_helpers() {
+        let with = Needs { pkexec: true, ..needs() };
+        let control = deb_control(&sample_app(), "x86_64", 1, &with);
+        assert!(control.contains("pkexec | policykit-1"), "{control}");
+        assert!(rpm_spec(&sample_app(), Path::new("/w/tree"), &[], &with).contains("\nRecommends: polkit\n"));
+        let place = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/tmp")
+            .join(format!("kompoz-rpm-files-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&place);
+        write_file(&place.join("libexec/dev.kompozr.showcase/chown-helper"), b"elf", 0o755).unwrap();
+        write_file(&place.join("share/dbus-1/services/dev.kompozr.showcase.FileManager1.service"), b"", 0o644).unwrap();
+        let files = installed(&place, &sample_app());
+        assert!(files.contains(&"/usr/libexec/dev.kompozr.showcase".to_string()), "{files:?}");
+        assert!(files.contains(&"/usr/share/dbus-1/services/dev.kompozr.showcase.FileManager1.service".to_string()));
+        let _ = std::fs::remove_dir_all(&place);
     }
 }

@@ -168,6 +168,7 @@ pub(crate) mod tests {
             target_dir: PathBuf::from("/w/target"),
             workspace: PathBuf::from("/w"),
             bin: "showcase".into(),
+            bins: vec!["showcase".into()],
             name: "KompozR Showcase".into(),
             id: "dev.kompozr.showcase".into(),
             summary: "Every KompozR component".into(),

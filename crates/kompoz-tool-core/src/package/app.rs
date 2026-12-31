@@ -32,6 +32,15 @@
 //! # embedded in it, its .zsync written beside it, so AppImageUpdate updates it from the release (linux.rs);
 //! # default: derived from updates.github (below), else none
 //! appimage_update = "gh-releases-zsync|someone|my-app|latest|my-app-*-linux-x86_64.AppImage.zsync"
+//! # (stage 21) the D-Bus names the session bus starts it for: a service file each in its packages (linux.rs)
+//! dbus_services = ["org.freedesktop.FileManager1"]
+//!
+//! # (stage 21) a program of its own run as root through pkexec: installed in libexec/<id>/ with a polkit action
+//! # (linux.rs; none in the Flatpak and the AppImage)
+//! [[package.metadata.kompoz.linux.privileged_helpers]]
+//! name = "chown-helper"                # its package's program of that name, else a file beside the manifest
+//! message = "Authentication is required to change a file's owner"
+//! allow = "auth_admin_keep"
 //!
 //! [package.metadata.kompoz.updates]
 //! github = "someone/my-app"          # the releases the app updates itself from (the updater library); the
@@ -83,6 +92,8 @@ pub(crate) struct App {
     pub workspace: PathBuf,
     /// The program shipped.
     pub bin: String,
+    /// (stage 21) Every program of its package (a privileged helper may be one: linux.rs).
+    pub bins: Vec<String>,
     pub name: String,
     pub id: String,
     pub summary: String,
@@ -281,6 +292,7 @@ fn from_metadata(p: &Json, target_dir: PathBuf, in_kompozr: bool, bin: Option<&s
         target_dir: target_dir.clone(),
         workspace: target_dir.parent().map(Path::to_path_buf).unwrap_or_default(),
         bin,
+        bins,
         name,
         id,
         summary,

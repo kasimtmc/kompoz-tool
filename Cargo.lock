@@ -33,7 +33,7 @@ dependencies = [
 [[package]]
 name = "kompoz-api-index"
 version = "0.6.0"
-source = "git+https://github.com/kasimtmc/KompozR?rev=ee8619d58ad99682f4497dedf0f0b385f4dab36c#ee8619d58ad99682f4497dedf0f0b385f4dab36c"
+source = "git+https://github.com/kasimtmc/KompozR?rev=52b38085a3c00243f06c3078afbbbb289112f626#52b38085a3c00243f06c3078afbbbb289112f626"
 dependencies = [
  "kompoz-archive",
  "kompoz-crypto",
@@ -43,7 +43,7 @@ dependencies = [
 [[package]]
 name = "kompoz-archive"
 version = "0.6.0"
-source = "git+https://github.com/kasimtmc/KompozR?rev=ee8619d58ad99682f4497dedf0f0b385f4dab36c#ee8619d58ad99682f4497dedf0f0b385f4dab36c"
+source = "git+https://github.com/kasimtmc/KompozR?rev=52b38085a3c00243f06c3078afbbbb289112f626#52b38085a3c00243f06c3078afbbbb289112f626"
 dependencies = [
  "libc",
  "lzma-rust2",
@@ -54,7 +54,7 @@ dependencies = [
 [[package]]
 name = "kompoz-crypto"
 version = "0.6.0"
-source = "git+https://github.com/kasimtmc/KompozR?rev=ee8619d58ad99682f4497dedf0f0b385f4dab36c#ee8619d58ad99682f4497dedf0f0b385f4dab36c"
+source = "git+https://github.com/kasimtmc/KompozR?rev=52b38085a3c00243f06c3078afbbbb289112f626#52b38085a3c00243f06c3078afbbbb289112f626"
 
 [[package]]
 name = "kompoz-tool"

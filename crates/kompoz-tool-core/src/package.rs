@@ -248,6 +248,12 @@ pub fn make(cwd: &Path, o: &Options) -> Result<Vec<PathBuf>, String> {
 
 /// The app's program built (`--profile`, `--target`), or found built with `--no-build`: its path.
 pub(crate) fn build_program(app: &App, o: &Options, target: Option<&str>) -> Result<PathBuf, String> {
+    build_bin(app, o, target, &app.bin)
+}
+
+/// A program `bin` of the app's package built as [`build_program`] builds the app's own (a privileged helper's,
+/// linux.rs), or found built with `--no-build`: its path.
+pub(crate) fn build_bin(app: &App, o: &Options, target: Option<&str>, bin: &str) -> Result<PathBuf, String> {
     let profile_dir = match o.profile.as_str() {
         "dev" | "test" => "debug",
         "bench" => "release",
@@ -259,9 +265,9 @@ pub(crate) fn build_program(app: &App, o: &Options, target: Option<&str>) -> Res
             None => dir.join(profile_dir),
         };
         let exe = if target.is_some_and(|t| t.contains("-windows-")) || (target.is_none() && cfg!(windows)) {
-            format!("{}.exe", app.bin)
+            format!("{bin}.exe")
         } else {
-            app.bin.clone()
+            bin.to_string()
         };
         dir.join(exe)
     };
@@ -274,13 +280,13 @@ pub(crate) fn build_program(app: &App, o: &Options, target: Option<&str>) -> Res
         };
     }
     let mut cargo = app.cargo("build");
-    cargo.args(["--profile", &o.profile, "--bin", &app.bin]);
+    cargo.args(["--profile", &o.profile, "--bin", bin]);
     if let Some(t) = target {
         cargo.args(["--target", t]);
     }
     let status = cargo.status().map_err(|e| format!("cargo build: {e}"))?;
     if !status.success() {
-        return Err(format!("cargo build of {}: {status}", app.package));
+        return Err(format!("cargo build of {}'s {bin}: {status}", app.package));
     }
     let program = built(&app.target_dir);
     if program.is_file() { Ok(program) } else { Err(format!("cargo build left no {}", program.display())) }
