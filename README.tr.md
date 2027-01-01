@@ -92,6 +92,18 @@ dosyasında sabitlenmiştir. Bir dosya, biçiminin sürümünü ilk kaydında s�
 - **`kompoz keys generate <dosya>`**: signify biçiminde bir imza anahtarı çifti oluşturur: gizli anahtar `<dosya>`ya
   (kip 0600, var olan bir dosyanın üzerine asla yazılmaz), açık anahtar yanına (`.pub`); manifest için `public_key`
   satırını yazdırır.
+- **`kompoz index check [<kotlin.txt | crate klasörü>]`**: Bir kütüphanenin dağıttığı Kotlin dizin parçasını,
+  Cargo.toml'unun yanındaki `kompoz-index/kotlin.txt` dosyasını (bkz. KompozR'ın
+  [kütüphaneler](https://github.com/kasimtmc/KompozR/blob/main/docs/reference/tr/libraries.md) sayfası), KompozR'ın
+  CI'ı kendi parçalarını nasıl denetliyorsa öyle, katı biçimde denetler:
+  - biçimi ve her kaydı
+  - paket kurallarını, her adın `package` ve `outside` kayıtlarını
+  - parçanın `crate`'inin crate'in adı olduğunu
+  - varsa `kompoz-index/docs.txt` dosyasını, parçaya göre
+
+  Verilen, parçanın kendisi, crate'in klasörü ya da onun `kompoz-index/` klasörü olabilir; verilmezse geçerli
+  klasörün crate'i denetlenir. Her sorun `<dosya>:<satır>: <ileti>` olarak yazılır ve komut hata verir; sorun yoksa
+  her dosya için neler içerdiğini söyleyen bir satır yazar.
 - **`kompoz windows-dist [<paket>]`**: Uygulamayı Windows için bir klasör olarak dizer.
 - **`kompoz licenses [--json] [--out <klasör>] [--target <üçlü>]`**: Hedef için çözülmüş grafikten uygulamanın
   dağıttıklarının lisanslarını listeler:

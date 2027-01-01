@@ -231,6 +231,15 @@ runs this tool.
   (`kompoz-set.txt`'s `core`), not `kompoz`'s version: from KompozR 0.7.0 `kompoz`'s version is the set's own
   number. A crates.io version or a tag of 0.7.0 or later whose set the tool doesn't know is refused with what to do
   (a checkout, or the set's `core` by hand). The template's comment says so.
+- `kompoz index check [<kotlin.txt | crate dir | kompoz-index dir>]`: a library author's check of the Kotlin index
+  fragment their library ships (`kompoz-index/kotlin.txt` beside its Cargo.toml, as KompozR's libraries page says;
+  without an argument the current folder's crate, its Cargo.toml or the nearest above it). It is KompozR's own
+  check, kompoz-api-index's `fragment::check`, strict (the format this KompozR writes, an unknown record an error):
+  the format, every record, the package rules and each name's `package` and `outside` records; besides, the
+  fragment's `crate` is the crate's name as Rust says it, and `kompoz-index/docs.txt` beside it, where there is one,
+  is checked against it (`docs::check`). Each problem is printed as `<file>:<line>: <message>` and the command
+  fails; a fragment that keeps the rules gets one line of what it has (its crate, format, items and Kotlin
+  packages), and docs.txt one of its own. A library without a fragment is told where a library ships it.
 - KompozR's crates pinned at KompozR rel07-toolpin 52b38085 (its updater branch, KompozR 0.7.0's, with
   `App::polkit_policy_in` and the privileged library's `helper_path` of the tool's layout); kompoz-archive's formats
   are features of their own there, the tool's zip, tar and gzip.
@@ -238,4 +247,4 @@ runs this tool.
   module is `kompoz-api-index`'s and its `sha256` module kompoz-crypto's, re-exported (`libraries::Table::parse`
   takes the file's name and the mode; `libraries::TABLE` is `libraries::PATH`), and `android::bridges::Bridges` is
   a folder and KompozR's `Index` (`bridges.index.modules`). New: `release` (SHA256SUMS, its signature, verifying a
-  release), `keys` (`generate`), `project::AppCrate::find_with_table`.
+  release), `keys` (`generate`), `index` (`find`, `check`), `project::AppCrate::find_with_table`.

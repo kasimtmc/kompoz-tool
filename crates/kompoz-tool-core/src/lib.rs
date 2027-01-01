@@ -19,6 +19,7 @@ mod date;
 pub mod dev;
 pub mod doctor;
 pub mod framework;
+pub mod index;
 pub mod keys;
 /// The umbrella crate's table of libraries (`libraries.txt` beside `kompoz`'s manifest): KompozR's own model and
 /// parser of it, which the tool reads the app's `kompoz`'s table with ([`linked::umbrella_table`]).

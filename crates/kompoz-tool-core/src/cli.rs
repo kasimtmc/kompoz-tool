@@ -15,6 +15,7 @@ pub const USAGE: &str = "usage: kompoz <command> …
   package linux|windows|macos|android|web …       the app made into what is shipped (and SHA256SUMS)
   release sign|verify <dir> …                     a release's SHA256SUMS signed, or checked as an updater does
   keys generate <file>                            a key pair releases are signed with
+  index check [<kotlin.txt | crate dir>]          a library's Kotlin index fragment checked
   windows-dist [<package>] …                      the app laid out as a folder for Windows
   licenses [--json] [--out <dir>] …               the licenses of what the app ships
   doctor [--json] [--sysinfo [--run]] …          the toolchain, and whether the app's packages go together
@@ -39,6 +40,7 @@ pub fn run(args: &[&str]) -> Result<(), String> {
         ["package", rest @ ..] => crate::package::run(&cwd, rest),
         ["release", rest @ ..] => crate::release::run(&cwd, rest),
         ["keys", rest @ ..] => crate::keys::run(&cwd, rest),
+        ["index", rest @ ..] => crate::index::run(&cwd, rest),
         ["windows-dist", rest @ ..] => crate::windows_dist::run(&cwd, rest),
         ["help" | "--help" | "-h"] | [] => {
             println!("{USAGE}");
